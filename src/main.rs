@@ -7,6 +7,7 @@ mod emulator;
 mod error;
 mod gpu;
 mod host;
+mod kept;
 mod onboot;
 mod paths;
 mod process;

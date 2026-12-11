@@ -1,4 +1,5 @@
-//! `droidtree gc`: forget stopped emulators, stop orphaned ones, delete crashed runs' temp files.
+//! `droidtree gc`: forget stopped emulators, stop orphaned ones, delete kept copies of deleted
+//! worktrees and crashed runs' temp files.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -147,7 +148,8 @@ pub fn run(ctx: &Ctx<'_>, dry_run: bool) -> Result<()> {
         };
         actions += 1;
         if !dry_run {
-            instance::stop_entry(ctx, entry)?;
+            // The copy of a deleted worktree is deleted below, so nothing needs saving.
+            instance::stop_entry(ctx, entry, true)?;
         }
         progress!(
             "{} ({}) {reason}; {action}",
@@ -173,6 +175,22 @@ pub fn run(ctx: &Ctx<'_>, dry_run: bool) -> Result<()> {
         if !dry_run {
             crate::avd::Avd::new(ctx.home, &name).writable_pid();
         }
+    }
+
+    for kept in crate::kept::list(ctx.home) {
+        if kept.info.worktree.is_dir() || !dry_run && kept.avd.writable_pid().is_some() {
+            continue;
+        }
+        actions += 1;
+        if !dry_run {
+            kept.avd.delete()?;
+        }
+        progress!(
+            "{} the kept copy of template {} for deleted worktree {}",
+            said("delete", "deleted"),
+            kept.info.template,
+            kept.info.worktree.display()
+        );
     }
 
     let leftovers = orphaned_overlays();

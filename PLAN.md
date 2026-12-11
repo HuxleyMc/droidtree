@@ -67,8 +67,8 @@ droidtree template build <name> [--snapshot]   # create AVD, cold boot, provisio
 droidtree template edit <name>                 # boot it with a window for hand changes, then seal again
 droidtree template ls | rm
 
-droidtree up [--template T] [--snapshot] [--window]
-droidtree down
+droidtree up [--template T] [--snapshot | --keep] [--window]
+droidtree down [--discard]                     # --discard deletes the kept copy
 droidtree install <apk>                        # install, then apply the template's grants
 droidtree adb <args>                           # adb with this worktree's serial
 droidtree exec -- <cmd>                        # run cmd with ANDROID_SERIAL set
@@ -182,6 +182,18 @@ Robomori (`HuxleyMc/robomori-app`, Kotlin) already solves several of these probl
 
 To make the suggestion easy, unexpected errors (boot timeout, emulator crash, an internal error; not expected ones like "limit reached" or "no template") end with `If this looks like a droidtree bug, run: droidtree report --title "..."`, with the title filled in from the error. Agents copy that line into their suggestion.
 
+## Kept instances
+
+`up --keep` gives a worktree an instance whose state survives `down`.
+
+- The template's AVD is cloned (`cp -c`) into `~/.droidtree/kept/<worktree folder>-<FNV-1a hash of its path>.avd`, launched with that folder as `ANDROID_AVD_HOME`, so kept AVDs never clash with template names. `kept.json` in the copy (worktree, template, the template's `built_at`) is written last; a copy without it is unfinished and is replaced on the next `up --keep`.
+- The AVD's qcow2 overlays name their base images by relative path, so a clone stands alone: rebuilding, editing or removing the template does not affect it, and `template build` does not wait for kept instances. `up` notes when the template's `built_at` differs from the copy's.
+- Once a copy exists, every `up` in the worktree runs it, flag or not. `up --template <other>` fails with exit code 2 (usage) and says to run `down --discard` first. `--snapshot` is ignored (kept instances cold boot with `-no-snapshot-save`; a Quick Boot snapshot would be ~3.5 GB per worktree, and the template's stops matching once the disk changes).
+- `down` powers off with `sync` and `reboot -p`, as template builds do, since `emu kill` loses unflushed writes. `down --discard` stops it with `emu kill` and deletes the copy, including an unfinished one.
+- `gc` deletes copies whose worktree is gone. `ls --json` gains `kept` on each instance and a top-level `kept` list of copies (`worktree`, `template`, `path`, `created_at`, `running`, `orphaned`).
+
+Measured on this Mac (API 37, 2 GB data partition): cloning and the first boot used about 16 MB of disk, `up` took 9 s and `down` 7.5 s. A setting and a file in `/data/local/tmp` survived `down` and `up`, and were gone after `down --discard`.
+
 ## State
 
 A small record of worktree → port, serial, PID and template, under a file lock (`fd-lock`) or SQLite (`rusqlite`), since several agents run commands at once. Console ports are even numbers from 5554.
@@ -206,7 +218,7 @@ On a version tag, a GitHub Actions release job in this repo builds the macOS arm
 1. Template build from TOML, `up`/`down`/`ls`/`env`, port allocation, RAM limit.
 2. On-boot steps, `install` with grants, root and Play Store checks, `adb` and `exec`.
 3. Skill: embedded `SKILL.md`, `skill install/show`, `doctor`, stable exit codes and JSON, `last-error.json`, `report` with redaction and the issue form. Test it by giving a fresh agent a worktree task.
-4. `--snapshot`, `gc`; later `--keep` for persistent instances via APFS clones.
+4. `--snapshot`, `gc`, `--keep` (see Kept instances).
 5. Release: GitHub Actions build, Homebrew tap.
 
 ## Spike questions

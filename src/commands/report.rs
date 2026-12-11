@@ -121,16 +121,17 @@ fn fit(fields: &Fields, note: &str) -> Fields {
 }
 
 /// The instance this worktree runs, or else the template `up` would pick.
-fn template_in_use(ctx: &Ctx<'_>, instance: Option<&Entry>) -> Option<(String, bool)> {
+/// The template in use, and whether the instance boots from its snapshot and runs a kept copy.
+fn template_in_use(ctx: &Ctx<'_>, instance: Option<&Entry>) -> Option<(String, bool, bool)> {
     if let Some(entry) = instance {
-        return Some((entry.template.clone(), entry.snapshot));
+        return Some((entry.template.clone(), entry.snapshot, entry.kept));
     }
     let worktree = ctx.worktree().ok()?;
     let name = WorktreeConfig::load(&worktree)
         .ok()
         .and_then(|config| config.template)
         .or_else(|| ctx.config.default_template.clone())?;
-    Some((name, false))
+    Some((name, false, false))
 }
 
 fn system_section(ctx: &Ctx<'_>, instance: Option<&Entry>, running: usize) -> Result<String> {
@@ -160,7 +161,7 @@ fn system_section(ctx: &Ctx<'_>, instance: Option<&Entry>, running: usize) -> Re
         .collect();
         lines.push(versions.join(", "));
     }
-    if let Some((name, snapshot)) = template_in_use(ctx, instance) {
+    if let Some((name, snapshot, kept)) = template_in_use(ctx, instance) {
         let avd = Avd::new(ctx.home, &name);
         let config = Ini::read(&avd.config_path()).unwrap_or_default();
         let image = Template::load(ctx.home, &name)
@@ -168,11 +169,12 @@ fn system_section(ctx: &Ctx<'_>, instance: Option<&Entry>, running: usize) -> Re
             .and_then(|t| t.system_image)
             .unwrap_or_else(|| "unknown image".into());
         lines.push(format!(
-            "template: {image}, real RAM {}, gpu {}, snapshot {}",
+            "template: {image}, real RAM {}, gpu {}, snapshot {}, kept {}",
             avd.real_ram_mb()
                 .map_or_else(|| "unknown".into(), |mb| format!("{mb} MB")),
             config.get("hw.gpu.mode").unwrap_or("unknown"),
-            if snapshot { "yes" } else { "no" }
+            if snapshot { "yes" } else { "no" },
+            if kept { "yes" } else { "no" }
         ));
     }
     lines.push(format!(

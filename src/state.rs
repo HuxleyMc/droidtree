@@ -38,6 +38,9 @@ pub struct Entry {
     pub snapshot: bool,
     #[serde(default)]
     pub window: bool,
+    /// Runs the worktree's kept copy writable, instead of the template read-only.
+    #[serde(default)]
+    pub kept: bool,
     pub started_at: String,
     /// When the entry was made, in Unix seconds: a reservation never given a PID expires.
     #[serde(default)]
@@ -190,6 +193,7 @@ mod tests {
             pid: None,
             snapshot: false,
             window: false,
+            kept: false,
             started_at: String::new(),
             reserved_unix: unix_now(),
             discovery_path: None,

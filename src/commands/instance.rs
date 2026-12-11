@@ -12,6 +12,7 @@ use crate::cli::UpArgs;
 use crate::device::{self, Device};
 use crate::emulator::{self, Boot, Launch};
 use crate::error::{Code, fail, failure};
+use crate::kept::{self, Kept};
 use crate::sdk::Sdk;
 use crate::state::{self, Entry, Kind};
 use crate::template::{self, Gpu, Template};
@@ -31,6 +32,8 @@ pub struct InstanceRow {
     pub pid: Option<u32>,
     pub snapshot: bool,
     pub window: bool,
+    /// Runs the worktree's kept copy, whose changes survive down.
+    pub kept: bool,
     pub ram_mb: Option<u32>,
     pub started_at: String,
     pub log: PathBuf,
@@ -63,11 +66,20 @@ pub fn row(ctx: &Ctx<'_>, entry: &Entry, current: Option<&Path>) -> InstanceRow 
         pid: entry.pid,
         snapshot: entry.snapshot,
         window: entry.window,
-        ram_mb: Avd::new(ctx.home, &entry.template).real_ram_mb(),
+        kept: entry.kept,
+        ram_mb: running_avd(ctx, entry).real_ram_mb(),
         started_at: entry.started_at.clone(),
         log: entry.log.clone(),
         current: current.is_some() && entry.worktree.as_deref() == current,
         webview_gpu_crash: crate::gpu::marker(ctx.home, &entry.serial()).exists(),
+    }
+}
+
+/// The AVD an entry's emulator runs: the worktree's kept copy, or the template.
+fn running_avd(ctx: &Ctx<'_>, entry: &Entry) -> Avd {
+    match (&entry.worktree, entry.kept) {
+        (Some(worktree), true) => kept::avd_for(ctx.home, worktree),
+        _ => Avd::new(ctx.home, &entry.template),
     }
 }
 
@@ -83,6 +95,9 @@ fn print_instance(ctx: &Ctx<'_>, entry: &Entry, json: bool) -> Result<()> {
         }
         if let Some(ram) = row.ram_mb {
             println!("ram_mb: {ram}");
+        }
+        if row.kept {
+            println!("kept: true");
         }
     }
     Ok(())
@@ -172,12 +187,74 @@ pub fn up(ctx: &Ctx<'_>, args: &UpArgs) -> Result<()> {
                 entry.template
             );
         }
+        if args.keep && !entry.kept {
+            progress!(
+                "this worktree's emulator runs without --keep; run droidtree down, then droidtree up --keep"
+            );
+        }
         return print_instance(ctx, &entry, args.json);
     }
 
-    let name = choose_template(ctx, args, &worktree_config)?;
+    let kept = kept::find(ctx.home, &worktree);
+    let name = match &kept {
+        Some(kept) => {
+            if let Some(asked) = &args.template
+                && *asked != kept.info.template
+            {
+                fail!(
+                    Usage,
+                    "This worktree keeps a copy of template {}, so up runs that. To run {asked} instead, delete \
+                     the copy and its changes with droidtree down --discard, then run droidtree up --template {asked}.",
+                    kept.info.template
+                );
+            }
+            kept.info.template.clone()
+        }
+        None => choose_template(ctx, args, &worktree_config)?,
+    };
     let template = Template::load(ctx.home, &name)?;
-    let avd = Avd::new(ctx.home, &name);
+    match &kept {
+        Some(kept) => check_kept(ctx, kept, args)?,
+        None => check_template(ctx, &name, args)?,
+    }
+    let keep = args.keep || kept.is_some();
+    let sdk = Sdk::locate()?;
+    device::start_server(&sdk)?;
+
+    let reserved = reserve(
+        ctx,
+        &Reservation {
+            kind: Kind::Instance,
+            worktree: Some(&worktree),
+            template: &name,
+            snapshot: args.snapshot && !keep,
+            window: args.window,
+            kept: keep,
+        },
+    )?;
+    let entry = match reserved {
+        Reserved::New(entry) => entry,
+        Reserved::Existing(entry) => {
+            progress!(
+                "{} was started by another command; waiting for it",
+                entry.serial()
+            );
+            let entry = wait_for_existing(ctx, entry.port)?;
+            return print_instance(ctx, &entry, args.json);
+        }
+    };
+    match start(ctx, &sdk, &template, &worktree_config, &entry) {
+        Ok(entry) => print_instance(ctx, &entry, args.json),
+        Err(error) => {
+            release(ctx, entry.port)?;
+            Err(error)
+        }
+    }
+}
+
+/// Fails unless the template can run, or be copied for --keep.
+fn check_template(ctx: &Ctx<'_>, name: &str, args: &UpArgs) -> Result<()> {
+    let avd = Avd::new(ctx.home, name);
     if !avd.sealed() {
         let reason = if avd.exists() {
             "its last build did not finish"
@@ -202,37 +279,33 @@ pub fn up(ctx: &Ctx<'_>, args: &UpArgs) -> Result<()> {
             "Template {name} is being built or edited (process {pid}). Wait for that to finish and try again."
         );
     }
-    let sdk = Sdk::locate()?;
-    device::start_server(&sdk)?;
+    Ok(())
+}
 
-    let reserved = reserve(
-        ctx,
-        &Reservation {
-            kind: Kind::Instance,
-            worktree: Some(&worktree),
-            template: &name,
-            snapshot: args.snapshot,
-            window: args.window,
-        },
-    )?;
-    let entry = match reserved {
-        Reserved::New(entry) => entry,
-        Reserved::Existing(entry) => {
-            progress!(
-                "{} was started by another command; waiting for it",
-                entry.serial()
-            );
-            let entry = wait_for_existing(ctx, entry.port)?;
-            return print_instance(ctx, &entry, args.json);
-        }
-    };
-    match start(ctx, &sdk, &template, &worktree_config, &entry, args) {
-        Ok(entry) => print_instance(ctx, &entry, args.json),
-        Err(error) => {
-            release(ctx, entry.port)?;
-            Err(error)
-        }
+/// Fails if something outside droidtree runs the worktree's kept copy; notes what up ignores.
+fn check_kept(ctx: &Ctx<'_>, kept: &Kept, args: &UpArgs) -> Result<()> {
+    if let Some(pid) = kept.avd.writable_pid() {
+        fail!(
+            Failure,
+            "Process {pid} is already running this worktree's kept copy, outside droidtree's records. \
+             Stop that process, then run droidtree up again."
+        );
     }
+    if args.snapshot {
+        progress!("ignoring --snapshot: this worktree's kept copy always cold boots");
+    }
+    let built_at = Avd::new(ctx.home, &kept.info.template)
+        .build_info()
+        .filter(|info| info.sealed)
+        .map(|info| info.built_at);
+    if built_at.is_some() && built_at != kept.info.template_built_at {
+        progress!(
+            "template {} was rebuilt or edited after this worktree's copy was made, and the copy keeps the old build; \
+             droidtree down --discard starts fresh from the new one",
+            kept.info.template
+        );
+    }
+    Ok(())
 }
 
 fn start(
@@ -241,14 +314,35 @@ fn start(
     template: &Template,
     worktree_config: &WorktreeConfig,
     entry: &Entry,
-    args: &UpArgs,
 ) -> Result<Entry> {
+    let (avd, source) = match (&entry.worktree, entry.kept) {
+        (Some(worktree), true) => {
+            let kept = if let Some(kept) = kept::find(ctx.home, worktree) {
+                kept
+            } else {
+                progress!(
+                    "copying template {} for this worktree to keep (APFS clone)",
+                    entry.template
+                );
+                kept::create(ctx.home, worktree, &entry.template)?
+            };
+            (
+                kept.avd,
+                format!("this worktree's kept copy of template {}", entry.template),
+            )
+        }
+        _ => (
+            Avd::new(ctx.home, &entry.template),
+            format!("template {}", entry.template),
+        ),
+    };
     let launch = Launch {
-        avd: &entry.template,
+        avd: &avd.name,
+        avd_home: avd.home_dir(),
         port: entry.port,
-        read_only: true,
-        window: args.window,
-        boot: if args.snapshot {
+        read_only: !entry.kept,
+        window: entry.window,
+        boot: if entry.snapshot {
             Boot::Snapshot
         } else {
             Boot::Cold
@@ -258,10 +352,9 @@ fn start(
         locale: None,
     };
     progress!(
-        "starting {} from template {} ({}; log: {})",
+        "starting {} from {source} ({}; log: {})",
         entry.serial(),
-        entry.template,
-        if args.snapshot {
+        if entry.snapshot {
             "snapshot"
         } else {
             "cold boot"
@@ -310,20 +403,43 @@ fn start(
     })
 }
 
-pub fn down(ctx: &Ctx<'_>) -> Result<()> {
+pub fn down(ctx: &Ctx<'_>, discard: bool) -> Result<()> {
     let worktree = ctx.worktree()?;
     let state = state::read(ctx.home)?;
-    let Some(entry) = state.for_worktree(&worktree).cloned() else {
-        progress!("no emulator is running for {}", worktree.display());
-        return Ok(());
-    };
-    stop_entry(ctx, &entry)?;
-    progress!("stopped {}", entry.serial());
+    match state.for_worktree(&worktree).cloned() {
+        Some(entry) => {
+            stop_entry(ctx, &entry, discard)?;
+            progress!("stopped {}", entry.serial());
+        }
+        None => progress!("no emulator is running for {}", worktree.display()),
+    }
+    if discard {
+        // Also deletes a copy left unfinished by an interrupted up --keep.
+        let avd = kept::avd_for(ctx.home, &worktree);
+        if avd.dir.exists() {
+            if let Some(pid) = avd.writable_pid() {
+                fail!(
+                    Failure,
+                    "Process {pid} is still running this worktree's kept copy, so droidtree did not delete it. \
+                     Stop that process, then run droidtree down --discard again."
+                );
+            }
+            avd.delete()?;
+            progress!("deleted this worktree's kept copy; the next up starts clean");
+        }
+    } else if let Some(kept) = kept::find(ctx.home, &worktree) {
+        progress!(
+            "this worktree's kept copy of template {} stays for the next up; droidtree down --discard deletes it",
+            kept.info.template
+        );
+    }
     Ok(())
 }
 
-/// Stops an instance, if its process is still ours, and forgets it.
-pub fn stop_entry(ctx: &Ctx<'_>, entry: &Entry) -> Result<()> {
+/// Stops an instance, if its process is still ours, and forgets it. A kept instance is powered
+/// off cleanly so its copy keeps every change, unless `discard` says the copy is going away.
+pub fn stop_entry(ctx: &Ctx<'_>, entry: &Entry, discard: bool) -> Result<()> {
+    let mut stopped = Ok(());
     if entry.pid.is_some_and(crate::process::alive) {
         let sdk = Sdk::locate()?;
         let device = Device::new(&sdk, entry.serial())?;
@@ -332,15 +448,29 @@ pub fn stop_entry(ctx: &Ctx<'_>, entry: &Entry) -> Result<()> {
             (Some(recorded), Some(current)) => *recorded == current,
             _ => true,
         };
-        if same_run {
-            emulator::stop(&device, entry.pid);
-        } else if let Some(pid) = entry.pid {
-            crate::process::terminate(pid, Duration::from_secs(10));
+        match entry.pid {
+            Some(pid) if same_run && entry.kept && !discard => {
+                progress!(
+                    "shutting {} down cleanly so its kept copy saves every change",
+                    entry.serial()
+                );
+                stopped = emulator::power_off(
+                    &device,
+                    pid,
+                    "if it misbehaves after the next up, start fresh with droidtree down --discard.",
+                );
+                if stopped.is_err() {
+                    emulator::stop(&device, Some(pid));
+                }
+            }
+            _ if same_run => emulator::stop(&device, entry.pid),
+            Some(pid) => crate::process::terminate(pid, Duration::from_secs(10)),
+            None => {}
         }
     }
     release(ctx, entry.port)?;
     crate::gpu::stop_watcher(ctx.home, &entry.serial());
-    Ok(())
+    stopped
 }
 
 #[derive(Debug, Serialize)]
@@ -348,6 +478,37 @@ struct InstanceList {
     version: u32,
     max_running: u32,
     instances: Vec<InstanceRow>,
+    kept: Vec<KeptRow>,
+}
+
+/// A worktree's kept copy, running or not, as `ls --json` prints it. Field names are a stable interface.
+#[derive(Debug, Serialize)]
+struct KeptRow {
+    worktree: PathBuf,
+    template: String,
+    path: PathBuf,
+    created_at: String,
+    running: bool,
+    /// Its worktree is gone; droidtree gc deletes it.
+    orphaned: bool,
+}
+
+fn kept_rows(ctx: &Ctx<'_>, state: &state::State) -> Vec<KeptRow> {
+    kept::list(ctx.home)
+        .into_iter()
+        .map(|kept| KeptRow {
+            running: state.entries.iter().any(|entry| {
+                entry.kept
+                    && entry.process_alive()
+                    && entry.worktree.as_deref() == Some(kept.info.worktree.as_path())
+            }),
+            orphaned: !kept.info.worktree.is_dir(),
+            worktree: kept.info.worktree,
+            template: kept.info.template,
+            path: kept.avd.dir,
+            created_at: kept.info.created_at,
+        })
+        .collect()
 }
 
 pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
@@ -358,18 +519,21 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
         .iter()
         .map(|entry| row(ctx, entry, current.as_deref()))
         .collect();
+    let kept = kept_rows(ctx, &state);
     let max_running = ctx.config.max_running();
     if json {
         let list = InstanceList {
             version: 1,
             max_running,
             instances: rows,
+            kept,
         };
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
     }
     if rows.is_empty() {
         eprintln!("No droidtree emulators are running (limit {max_running}).");
+        print_kept(&kept);
         return Ok(());
     }
     println!(
@@ -378,8 +542,9 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
     );
     for row in &rows {
         let marker = if row.current { "*" } else { " " };
-        let owner = match (&row.worktree, row.kind) {
-            (Some(dir), _) => dir.display().to_string(),
+        let owner = match (&row.worktree, row.kept) {
+            (Some(dir), true) => format!("{} (kept)", dir.display()),
+            (Some(dir), false) => dir.display().to_string(),
             (None, _) => "(template build)".into(),
         };
         let ram = row.ram_mb.map_or_else(|| "-".into(), |mb| format!("{mb}M"));
@@ -390,10 +555,29 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
     }
     let running = rows.iter().filter(|row| row.status != "stopped").count();
     eprintln!("{running} of {max_running} running.");
+    print_kept(&kept);
     for row in rows.iter().filter(|row| row.webview_gpu_crash) {
         crate::gpu::report_crash(ctx.home, &row.serial);
     }
     Ok(())
+}
+
+/// Lists kept copies that are not running; running ones are in the table already.
+fn print_kept(kept: &[KeptRow]) {
+    let stopped: Vec<&KeptRow> = kept.iter().filter(|row| !row.running).collect();
+    if stopped.is_empty() {
+        return;
+    }
+    println!();
+    println!("Kept copies, stopped:");
+    for row in stopped {
+        let note = if row.orphaned {
+            "  (worktree deleted; droidtree gc removes it)"
+        } else {
+            ""
+        };
+        println!("  {:<18} {}{note}", row.template, row.worktree.display());
+    }
 }
 
 pub fn env(ctx: &Ctx<'_>) -> Result<()> {

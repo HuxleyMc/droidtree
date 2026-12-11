@@ -31,8 +31,12 @@ pub enum Command {
     /// Start this worktree's emulator, or print it if it is already running.
     Up(UpArgs),
 
-    /// Stop this worktree's emulator.
-    Down,
+    /// Stop this worktree's emulator. A kept one is shut down cleanly and its copy stays.
+    Down {
+        /// Also delete this worktree's kept copy, so the next up starts clean.
+        #[arg(long)]
+        discard: bool,
+    },
 
     /// List running emulators.
     Ls(JsonArg),
@@ -68,7 +72,8 @@ pub enum Command {
         command: Vec<String>,
     },
 
-    /// Stop emulators whose worktree is gone, forget stopped ones, and delete temp files crashed emulators left.
+    /// Stop emulators whose worktree is gone, forget stopped ones, and delete kept copies of deleted
+    /// worktrees and temp files crashed emulators left.
     Gc {
         /// Only print what would be done.
         #[arg(long)]
@@ -173,13 +178,21 @@ pub struct JsonArg {
 }
 
 #[derive(Debug, Args)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent command-line flag"
+)]
 pub struct UpArgs {
     /// Template to run; defaults to .droidtree.toml's, then config.toml's default_template.
     #[arg(long, short)]
     pub template: Option<String>,
     /// Boot from the template's snapshot (needs template build --snapshot).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "keep")]
     pub snapshot: bool,
+    /// Run a copy of the template that this worktree keeps across down and up. Once made, every
+    /// up uses it until down --discard.
+    #[arg(long)]
+    pub keep: bool,
     /// Show the emulator window.
     #[arg(long)]
     pub window: bool,

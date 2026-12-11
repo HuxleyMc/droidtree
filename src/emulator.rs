@@ -26,6 +26,8 @@ pub enum Boot {
 #[derive(Debug, Clone)]
 pub struct Launch<'a> {
     pub avd: &'a str,
+    /// The `ANDROID_AVD_HOME` holding the AVD: templates' or kept instances'.
+    pub avd_home: &'a Path,
     pub port: u16,
     pub read_only: bool,
     pub window: bool,
@@ -113,6 +115,7 @@ pub fn spawn(sdk: &Sdk, home: &Home, launch: &Launch<'_>, log: &Path) -> Result<
     }
     let mut command = sdk.emulator(home)?;
     command
+        .env("ANDROID_AVD_HOME", launch.avd_home)
         .args(launch.args())
         .stdin(Stdio::null())
         .stdout(file.try_clone()?)
@@ -241,7 +244,8 @@ pub fn wait_for_boot(
     }
 }
 
-/// Stops an emulator: `emu kill`, then signals. Read-only instances lose nothing.
+/// Stops an emulator: `emu kill`, then signals. Read-only instances lose nothing; a writable
+/// AVD loses what the guest had not written to disk, so those use `power_off`.
 pub fn stop(device: &Device, pid: Option<u32>) {
     let _ = device.emu(&["kill"]);
     if let Some(pid) = pid
@@ -253,7 +257,8 @@ pub fn stop(device: &Device, pid: Option<u32>) {
 
 /// Shuts Android down cleanly so everything written reaches the disk image. `emu kill` does not
 /// flush the guest's disk, and settings are written a moment after `settings put`.
-pub fn power_off(device: &Device, pid: u32) -> Result<()> {
+/// `next_step` ends the message when it times out.
+pub fn power_off(device: &Device, pid: u32, next_step: &str) -> Result<()> {
     std::thread::sleep(Duration::from_secs(5));
     device
         .shell("sync")
@@ -264,7 +269,7 @@ pub fn power_off(device: &Device, pid: u32) -> Result<()> {
         fail!(
             Failure,
             "{} did not power off within 120s, so its changes may not be saved. droidtree stopped it; \
-             build the template again.",
+             {next_step}",
             device.serial
         );
     }
@@ -278,6 +283,7 @@ mod tests {
     fn launch() -> Launch<'static> {
         Launch {
             avd: "t",
+            avd_home: Path::new("/avd"),
             port: 5556,
             read_only: true,
             window: false,

@@ -4,6 +4,8 @@ Android emulators per git worktree, for coding agents. macOS on Apple Silicon on
 
 An Android Virtual Device grows to 15–20 GB, and running one per worktree multiplies that. droidtree builds each emulator configuration once as a sealed **template**, then runs **instances** of it with the emulator's `-read-only` flag. Instances write only to temporary files that are deleted when they stop. Every `up` starts clean, and several worktrees can run the same template at once.
 
+When a worktree needs its emulator state to last, `up --keep` gives it its own copy of the template instead (see [Kept instances](#kept-instances)).
+
 ## Install
 
 ```sh
@@ -68,19 +70,29 @@ A template can start from another one with `from = "<template>"`: droidtree clon
 | `template build <name> [--snapshot]` | Create the AVD, cold boot, provision, optionally save a boot snapshot, and seal it. |
 | `template edit <name>` | Boot a template with a window for changes by hand; press Enter to seal it again. |
 | `template ls [--json]` / `template rm <name>` | List templates; delete a template's AVD (its TOML file is kept). |
-| `up [--template T] [--snapshot] [--window] [--json]` | Start this worktree's emulator, or print it if it is running. |
-| `down` | Stop this worktree's emulator. |
+| `up [--template T] [--snapshot \| --keep] [--window] [--json]` | Start this worktree's emulator, or print it if it is running. |
+| `down [--discard]` | Stop this worktree's emulator; `--discard` also deletes its kept copy. |
 | `install <apk>...` | Install an APK (several are installed as splits), then apply the grants. |
 | `adb <args>` | adb with this worktree's serial. |
 | `exec -- <cmd>` | Run a command with `ANDROID_SERIAL` set. |
 | `env` | Print `export ANDROID_SERIAL=...`, for direnv. |
-| `ls [--json]` | List running emulators. |
-| `gc [--dry-run]` | Stop emulators whose worktree is gone, forget stopped ones, and delete temp files crashed emulators left behind. |
+| `ls [--json]` | List running emulators, and kept copies. |
+| `gc [--dry-run]` | Stop emulators whose worktree is gone, forget stopped ones, and delete kept copies of deleted worktrees and temp files crashed emulators left behind. |
 | `doctor [--json] [--adb-log]` | Check the SDK, tools, templates, limits and the installed skill. |
 | `skill install [--project \| --dir <path>]` / `skill show` | Install or print the agent skill. |
 | `report --title <t> --summary <text \| -> [--expected <text>] [--print]` | Open a prefilled GitHub issue; nothing is sent until you submit it. |
 
 All commands act on the worktree holding the current folder; `--worktree <path>` picks another. Results go to stdout, and progress and errors to stderr. `--json` output is stable.
+
+### Kept instances
+
+`up --keep` copies the template's AVD for this worktree (an APFS clone: it uses disk only for what changes) and runs the copy writable, so installed apps, logins and data survive `down`. After that, every `up` in the worktree runs the copy, with or without `--keep`, until `down --discard` deletes it.
+
+- `down` powers Android off cleanly so the copy saves everything, which takes a few seconds longer than stopping a clean instance. A crashed emulator can lose recent changes; `down --discard` starts fresh.
+- Kept instances always cold boot: `--snapshot` does not apply.
+- The copy no longer depends on the template. Rebuilding or editing the template leaves it as it was (`up` says so); `down --discard` and `up --keep` start again from the new build. Removing the template's AVD leaves it working, but its TOML file is still needed.
+- `up --template <other>` fails with exit code 2 while the worktree has a copy of a different template.
+- A copy grows as the instance writes, up to about the template's `data_partition`, and never shrinks. `gc` deletes the copies of deleted worktrees.
 
 ### Per-worktree settings
 
@@ -129,7 +141,7 @@ At the limit, `up` fails with exit code 6 and lists what is running. It never st
 
 ## Where things live
 
-Everything is under `~/.droidtree` (or `DROIDTREE_HOME`): `templates/`, the AVDs in `avd/` (droidtree's own `ANDROID_AVD_HOME`, so Android Studio neither lists nor changes them), emulator logs in `logs/`, `state.json`, `config.toml` and `last-error.json`.
+Everything is under `~/.droidtree` (or `DROIDTREE_HOME`): `templates/`, the AVDs in `avd/` (droidtree's own `ANDROID_AVD_HOME`, so Android Studio neither lists nor changes them), kept copies in `kept/`, emulator logs in `logs/`, `state.json`, `config.toml` and `last-error.json`.
 
 ## Development
 

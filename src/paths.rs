@@ -46,6 +46,11 @@ impl Home {
         self.root.join("avd")
     }
 
+    /// `ANDROID_AVD_HOME` for kept instances' AVDs, apart from the templates.
+    pub fn kept_dir(&self) -> PathBuf {
+        self.root.join("kept")
+    }
+
     pub fn templates_dir(&self) -> PathBuf {
         self.root.join("templates")
     }

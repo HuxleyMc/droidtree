@@ -100,13 +100,23 @@ pub struct Avd {
 }
 
 impl Avd {
+    /// A template's AVD.
     pub fn new(home: &Home, name: &str) -> Self {
-        let avd_home = home.avd_dir();
+        Self::in_dir(&home.avd_dir(), name)
+    }
+
+    /// An AVD in the given `ANDROID_AVD_HOME`.
+    pub fn in_dir(avd_home: &Path, name: &str) -> Self {
         Self {
             name: name.to_string(),
             dir: avd_home.join(format!("{name}.avd")),
             ini: avd_home.join(format!("{name}.ini")),
         }
+    }
+
+    /// The `ANDROID_AVD_HOME` this AVD lives in.
+    pub fn home_dir(&self) -> &Path {
+        self.ini.parent().unwrap_or(Path::new("."))
     }
 
     pub fn exists(&self) -> bool {
@@ -225,6 +235,7 @@ impl Avd {
     /// Copies another template's AVD with an APFS clone, then makes the copy its own.
     pub fn clone_from(&self, source: &Avd) -> Result<()> {
         self.delete()?;
+        crate::paths::ensure_dir(self.home_dir())?;
         let status = Command::new("cp")
             .arg("-cR")
             .arg(&source.dir)

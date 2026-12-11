@@ -27,7 +27,12 @@ droidtree down                    # stop it when you are done
 - Never run bare `adb` when more than one device may be connected. Use `droidtree adb`, or `adb -s <serial>` with the serial from `droidtree ls --json`.
 - Only stop your own worktree's emulator (`droidtree down`). Never stop, kill or `down --worktree` another worktree's emulator, even when the limit is reached.
 - Do not build, edit or remove templates (`droidtree template build | edit | rm`) unless the user asks you to.
-- Every `up` starts clean: nothing from a previous session survives `down`. Reinstall the app, and redo logins or other setup, each time.
+- Every `up` starts clean, unless the worktree has a kept copy (below). Otherwise nothing from a previous session survives `down`: reinstall the app, and redo logins or other setup, each time.
+- Do not use `up --keep` or `down --discard` unless the user asks. `down --discard` deletes the user's kept emulator state.
+
+## Kept copies
+
+A worktree may have a kept copy, made by `up --keep`: an emulator whose apps, logins and data survive `down`. `up` and `ls` print `kept: true` for it, and `up` then always runs it. Do not repeat setup that is already there. `down` on a kept emulator takes a few seconds longer, because it shuts Android down cleanly; let it finish. `up --template <other>` fails with exit code 2 while the copy exists: tell the user rather than discarding it.
 
 ## Choosing a template
 

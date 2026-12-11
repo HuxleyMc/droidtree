@@ -74,7 +74,7 @@ pub fn run(home: &Home, cli: Cli) -> Result<ExitCode> {
             TemplateCommand::Rm { name } => template::rm(&ctx, &name)?,
         },
         Command::Up(args) => instance::up(&ctx, &args)?,
-        Command::Down => instance::down(&ctx)?,
+        Command::Down { discard } => instance::down(&ctx, discard)?,
         Command::Ls(args) => instance::ls(&ctx, args.json)?,
         Command::Env => instance::env(&ctx)?,
         Command::Install { apks } => device::install(&ctx, &apks)?,
@@ -106,6 +106,7 @@ pub struct Reservation<'a> {
     pub template: &'a str,
     pub snapshot: bool,
     pub window: bool,
+    pub kept: bool,
 }
 
 fn describe_entry(entry: &Entry) -> String {
@@ -158,6 +159,7 @@ pub fn reserve(ctx: &Ctx<'_>, request: &Reservation<'_>) -> Result<Reserved> {
             pid: None,
             snapshot: request.snapshot,
             window: request.window,
+            kept: request.kept,
             started_at: crate::process::now_rfc3339(),
             reserved_unix: state::unix_now(),
             discovery_path: None,
@@ -187,9 +189,10 @@ pub fn release(ctx: &Ctx<'_>, port: u16) -> Result<()> {
 /// Fails when a template's AVD cannot be written: instances run from it, or an emulator runs it writable.
 pub fn ensure_template_idle(ctx: &Ctx<'_>, name: &str) -> Result<()> {
     let state = state::read(ctx.home)?;
+    // A kept instance reads the template only while copying it, before its emulator starts.
     let users: Vec<String> = state
         .using_template(name)
-        .filter(|entry| entry.process_alive())
+        .filter(|entry| entry.process_alive() && !(entry.kept && entry.pid.is_some()))
         .map(describe_entry)
         .collect();
     if !users.is_empty() {

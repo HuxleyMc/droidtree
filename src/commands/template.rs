@@ -130,7 +130,7 @@ fn launch(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, launch: &Launch<'_>) -> Resul
 /// Shuts the emulator down cleanly so the AVD keeps every change.
 fn seal(run: &Run) -> Result<()> {
     progress!("shutting down to seal the template");
-    let result = emulator::power_off(&run.device, run.pid);
+    let result = emulator::power_off(&run.device, run.pid, "build the template again.");
     if result.is_err() {
         emulator::stop(&run.device, Some(run.pid));
     }
@@ -228,6 +228,7 @@ pub fn build(ctx: &Ctx<'_>, name: &str, snapshot: bool) -> Result<()> {
             template: name,
             snapshot,
             window: false,
+            kept: false,
         },
     )?;
     let Reserved::New(entry) = reserved else {
@@ -285,8 +286,10 @@ fn build_reserved(
     };
     avd.write_build_info(&info)?;
 
+    let avd_home = ctx.home.avd_dir();
     let base = Launch {
         avd: name,
+        avd_home: &avd_home,
         port: entry.port,
         read_only: false,
         window: false,
@@ -343,6 +346,7 @@ pub fn edit(ctx: &Ctx<'_>, name: &str) -> Result<()> {
             template: name,
             snapshot: false,
             window: true,
+            kept: false,
         },
     )?
     else {
@@ -363,8 +367,10 @@ fn edit_reserved(
     info: &mut BuildInfo,
 ) -> Result<()> {
     let avd = Avd::new(ctx.home, &entry.template);
+    let avd_home = ctx.home.avd_dir();
     let base = Launch {
         avd: &entry.template,
+        avd_home: &avd_home,
         port: entry.port,
         read_only: false,
         window: true,
