@@ -1,0 +1,305 @@
+//! Starting, waiting for and stopping emulator processes.
+
+use std::fs::OpenOptions;
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+
+use crate::device::Device;
+use crate::error::fail;
+use crate::paths::Home;
+use crate::process;
+use crate::sdk::Sdk;
+use crate::template::Gpu;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boot {
+    Cold,
+    /// Load the template's `default_boot` snapshot.
+    Snapshot,
+}
+
+#[derive(Debug, Clone)]
+pub struct Launch<'a> {
+    pub avd: &'a str,
+    pub port: u16,
+    pub read_only: bool,
+    pub window: bool,
+    pub boot: Boot,
+    pub gpu: Gpu,
+    pub ram_mb: u32,
+    pub locale: Option<&'a str>,
+}
+
+/// Below this the emulator raises newer images to their own minimum unless `-lowram` is passed.
+const LOWRAM_BELOW_MB: u32 = 4096;
+
+impl Launch<'_> {
+    pub fn args(&self) -> Vec<String> {
+        let mut args: Vec<String> = vec![
+            "-avd".into(),
+            self.avd.into(),
+            "-port".into(),
+            self.port.to_string(),
+            "-gpu".into(),
+            self.gpu.emulator_mode().into(),
+            "-no-boot-anim".into(),
+            "-no-audio".into(),
+        ];
+        if !self.window {
+            args.push("-no-window".into());
+        }
+        if self.read_only {
+            args.push("-read-only".into());
+        }
+        match self.boot {
+            Boot::Cold => args.push("-no-snapshot-load".into()),
+            Boot::Snapshot => args.extend(["-snapshot".into(), "default_boot".into()]),
+        }
+        // Every launch passes this: `emu kill` would otherwise save a 3.5 GB snapshot by itself.
+        args.push("-no-snapshot-save".into());
+        if self.ram_mb < LOWRAM_BELOW_MB {
+            args.push("-lowram".into());
+        }
+        if let Some(locale) = self.locale {
+            args.extend(["-change-locale".into(), locale.into()]);
+        }
+        args
+    }
+}
+
+/// An emulator this process started. A thread reaps it as soon as it exits, so it never lingers
+/// as a zombie that `kill(pid, 0)` would still report as alive.
+#[derive(Debug, Clone)]
+pub struct Spawned {
+    pub pid: u32,
+    status: Arc<Mutex<Option<ExitStatus>>>,
+}
+
+impl Spawned {
+    pub fn exit_status(&self) -> Option<ExitStatus> {
+        *self
+            .status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Marks the start of each launch in the emulator log.
+const LOG_HEADER: &str = "--- droidtree ";
+
+/// Starts the emulator detached, in its own process group, with output appended to `log`.
+pub fn spawn(sdk: &Sdk, home: &Home, launch: &Launch<'_>, log: &Path) -> Result<Spawned> {
+    crate::paths::ensure_dir(&home.logs_dir())?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .with_context(|| format!("opening {}", log.display()))?;
+    {
+        use std::io::Write;
+        let mut header = &file;
+        let _ = writeln!(
+            header,
+            "\n{LOG_HEADER}{} at {}: emulator {}",
+            crate::VERSION,
+            process::now_rfc3339(),
+            launch.args().join(" ")
+        );
+    }
+    let mut command = sdk.emulator(home)?;
+    command
+        .args(launch.args())
+        .stdin(Stdio::null())
+        .stdout(file.try_clone()?)
+        .stderr(file)
+        .process_group(0);
+    let mut child = command.spawn().context("starting the emulator")?;
+    let spawned = Spawned {
+        pid: child.id(),
+        status: Arc::new(Mutex::new(None)),
+    };
+    let status = Arc::clone(&spawned.status);
+    std::thread::spawn(move || {
+        if let Ok(exit) = child.wait() {
+            *status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(exit);
+        }
+    });
+    Ok(spawned)
+}
+
+/// The log written since the last launch began.
+fn current_run_log(log: &Path) -> String {
+    let text = std::fs::read(log).map_or_default(|b| String::from_utf8_lossy(&b).into_owned());
+    match text.rfind(LOG_HEADER) {
+        Some(at) => text[at..].to_string(),
+        None => text,
+    }
+}
+
+/// `-change-locale` takes effect after boot: the emulator sets the locale and restarts Android's
+/// framework, while `sys.boot_completed` stays 1. Waits for that restart to finish.
+pub fn wait_for_locale_change(device: &Device, log: &Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !current_run_log(log).contains("Restarting framework.") {
+        if Instant::now() >= deadline {
+            // Nothing to wait for; the caller checks the locale itself.
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    loop {
+        let ready = device
+            .shell_within("pm path android", Duration::from_secs(10))
+            .is_ok_and(|out| out.contains("package:"))
+            && device.boot_completed();
+        if ready {
+            break;
+        }
+        if Instant::now() >= deadline {
+            fail!(
+                BootTimeout,
+                "{} did not come back after changing its locale",
+                device.serial
+            );
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // The restarted framework still starts services for a few seconds.
+    std::thread::sleep(Duration::from_secs(5));
+    Ok(())
+}
+
+/// The last `lines` lines of a log file.
+pub fn log_tail(path: &Path, lines: usize) -> String {
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+/// Waits for `sys.boot_completed`, failing fast if the emulator process exits.
+pub fn wait_for_boot(
+    device: &Device,
+    emulator: &Spawned,
+    timeout: Duration,
+    log: &Path,
+) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = emulator.exit_status() {
+            fail!(
+                EmulatorExited,
+                "The emulator for {} exited while booting ({status}). Last lines of {}:\n{}",
+                device.serial,
+                log.display(),
+                log_tail(log, 25)
+            );
+        }
+        if device.boot_completed() {
+            return Ok(());
+        }
+        if start.elapsed() >= timeout {
+            fail!(
+                BootTimeout,
+                "{} did not finish booting within {}s. Last lines of {}:\n{}\nRaise boot_timeout_secs in \
+                 ~/.droidtree/config.toml if this Mac is busy.",
+                device.serial,
+                timeout.as_secs(),
+                log.display(),
+                log_tail(log, 25)
+            );
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Stops an emulator: `emu kill`, then signals. Read-only instances lose nothing.
+pub fn stop(device: &Device, pid: Option<u32>) {
+    let _ = device.emu(&["kill"]);
+    if let Some(pid) = pid
+        && !process::wait_gone(pid, Duration::from_secs(20))
+    {
+        process::terminate(pid, Duration::from_secs(10));
+    }
+}
+
+/// Shuts Android down cleanly so everything written reaches the disk image. `emu kill` does not
+/// flush the guest's disk, and settings are written a moment after `settings put`.
+pub fn power_off(device: &Device, pid: u32) -> Result<()> {
+    std::thread::sleep(Duration::from_secs(5));
+    device
+        .shell("sync")
+        .context("syncing the emulator's disk")?;
+    // The shell connection drops as Android powers off, so the result is not checked.
+    let _ = device.shell_within("reboot -p", Duration::from_secs(20));
+    if !process::wait_gone(pid, Duration::from_secs(120)) {
+        fail!(
+            Failure,
+            "{} did not power off within 120s, so its changes may not be saved. droidtree stopped it; \
+             build the template again.",
+            device.serial
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch() -> Launch<'static> {
+        Launch {
+            avd: "t",
+            port: 5556,
+            read_only: true,
+            window: false,
+            boot: Boot::Cold,
+            gpu: Gpu::Host,
+            ram_mb: 2048,
+            locale: None,
+        }
+    }
+
+    #[test]
+    fn instance_args() {
+        let args = launch().args().join(" ");
+        assert!(args.contains("-avd t -port 5556 -gpu host"));
+        for flag in [
+            "-no-window",
+            "-read-only",
+            "-no-snapshot-load",
+            "-no-snapshot-save",
+            "-lowram",
+        ] {
+            assert!(args.contains(flag), "{flag} missing from {args}");
+        }
+    }
+
+    #[test]
+    fn snapshot_window_and_big_ram() {
+        let args = Launch {
+            window: true,
+            boot: Boot::Snapshot,
+            ram_mb: 4096,
+            gpu: Gpu::Software,
+            ..launch()
+        }
+        .args()
+        .join(" ");
+        assert!(args.contains("-snapshot default_boot"));
+        assert!(args.contains("-gpu swiftshader_indirect"));
+        assert!(args.contains("-no-snapshot-save"));
+        assert!(!args.contains("-no-window"));
+        assert!(!args.contains("-lowram"));
+        assert!(!args.contains("-no-snapshot-load"));
+    }
+}

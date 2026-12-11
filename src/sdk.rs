@@ -1,0 +1,144 @@
+//! The Android SDK: found through `ANDROID_HOME` or `~/Library/Android/sdk`, never `PATH`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::Result;
+
+use crate::error::fail;
+use crate::paths::{Home, user_home};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Emulator,
+    Adb,
+    Avdmanager,
+    Sdkmanager,
+}
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Emulator => "emulator",
+            Tool::Adb => "adb",
+            Tool::Avdmanager => "avdmanager",
+            Tool::Sdkmanager => "sdkmanager",
+        }
+    }
+
+    /// The SDK package that provides the tool, for install hints.
+    fn package(self) -> &'static str {
+        match self {
+            Tool::Emulator => "emulator",
+            Tool::Adb => "platform-tools",
+            Tool::Avdmanager | Tool::Sdkmanager => "cmdline-tools;latest",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Sdk {
+    root: PathBuf,
+}
+
+/// Android Studio's bundled JDK, used for avdmanager and sdkmanager when no `JAVA_HOME` is set.
+const STUDIO_JBR: &str = "/Applications/Android Studio.app/Contents/jbr/Contents/Home";
+
+impl Sdk {
+    pub fn candidates() -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+            if let Some(value) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+                found.push(PathBuf::from(value));
+            }
+        }
+        found.push(user_home().join("Library/Android/sdk"));
+        found
+    }
+
+    pub fn locate() -> Result<Self> {
+        let candidates = Self::candidates();
+        match candidates.iter().find(|dir| dir.is_dir()) {
+            Some(root) => Ok(Self { root: root.clone() }),
+            None => fail!(
+                SdkMissing,
+                "No Android SDK found (looked in {}). Install Android Studio or the command-line tools, \
+                 or set ANDROID_HOME. Check with: droidtree doctor",
+                candidates
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+
+    pub fn path(&self, tool: Tool) -> PathBuf {
+        match tool {
+            Tool::Emulator => self.root.join("emulator/emulator"),
+            Tool::Adb => self.root.join("platform-tools/adb"),
+            Tool::Avdmanager => self.cmdline_tool("avdmanager"),
+            Tool::Sdkmanager => self.cmdline_tool("sdkmanager"),
+        }
+    }
+
+    fn cmdline_tool(&self, name: &str) -> PathBuf {
+        let latest = self.root.join("cmdline-tools/latest/bin").join(name);
+        if latest.exists() {
+            return latest;
+        }
+        // Some installs only have a versioned folder, such as cmdline-tools/19.0.
+        let versioned = std::fs::read_dir(self.root.join("cmdline-tools"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("bin").join(name))
+            .filter(|path| path.exists())
+            .max();
+        versioned.unwrap_or(latest)
+    }
+
+    pub fn require(&self, tool: Tool) -> Result<PathBuf> {
+        let path = self.path(tool);
+        if !path.exists() {
+            fail!(
+                SdkMissing,
+                "{} is missing from the Android SDK at {} (expected {}). Install the \"{}\" package \
+                 with Android Studio's SDK Manager or sdkmanager.",
+                tool.name(),
+                self.root.display(),
+                path.display(),
+                tool.package()
+            );
+        }
+        Ok(path)
+    }
+
+    fn with_env(&self, mut command: Command, home: &Home) -> Command {
+        command
+            .env("ANDROID_HOME", &self.root)
+            .env("ANDROID_SDK_ROOT", &self.root)
+            .env("ANDROID_AVD_HOME", home.avd_dir());
+        command
+    }
+
+    pub fn emulator(&self, home: &Home) -> Result<Command> {
+        Ok(self.with_env(Command::new(self.require(Tool::Emulator)?), home))
+    }
+
+    /// avdmanager or sdkmanager, with a JDK.
+    pub fn java_tool(&self, tool: Tool, home: &Home) -> Result<Command> {
+        let mut command = self.with_env(Command::new(self.require(tool)?), home);
+        if std::env::var_os("JAVA_HOME").is_none() && Path::new(STUDIO_JBR).exists() {
+            command.env("JAVA_HOME", STUDIO_JBR);
+        }
+        Ok(command)
+    }
+
+    pub fn image_installed(&self, image: &crate::template::SystemImage) -> bool {
+        self.root
+            .join(image.relative_dir())
+            .join("system.img")
+            .exists()
+    }
+}
