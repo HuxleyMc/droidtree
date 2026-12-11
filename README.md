@@ -152,3 +152,7 @@ git push origin main v0.2.0
 Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then builds the macOS arm64 binary with that version, attaches it to a GitHub release, and commits the new URL and SHA-256 to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
 
 Untagged builds report `git describe` against the latest tag (such as `0.2.0-3-gabc1234`), or the `Cargo.toml` version and commit before the first tag.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
