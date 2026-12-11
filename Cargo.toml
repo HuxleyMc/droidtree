@@ -1,0 +1,43 @@
+[package]
+name = "droidtree"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Android emulators per git worktree, for coding agents"
+repository = "https://github.com/HuxleyMc/droidtree"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+fd-lock = "4.0.4"
+humantime = "2.4.0"
+rustix = { version = "1.1.6", features = ["process", "fs", "system"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that add noise without catching bugs in a CLI binary.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# Cheap defensive lints.
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

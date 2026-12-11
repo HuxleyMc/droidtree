@@ -1,0 +1,4 @@
+[alias]
+# What CI runs; warnings fail the build. scripts/check.sh runs every CI check.
+lint = "clippy --all-targets --locked -- -D warnings"
+fmt-check = "fmt --all --check"
