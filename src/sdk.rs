@@ -1,4 +1,5 @@
-//! The Android SDK: found through `ANDROID_HOME` or `~/Library/Android/sdk`, never `PATH`.
+//! The Android SDK: found through `ANDROID_HOME`, or where Android Studio puts it
+//! (`~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux), never `PATH`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -49,7 +50,21 @@ pub struct Sdk {
 }
 
 /// Android Studio's bundled JDK, used for avdmanager and sdkmanager when no `JAVA_HOME` is set.
-const STUDIO_JBR: &str = "/Applications/Android Studio.app/Contents/jbr/Contents/Home";
+fn studio_jbr() -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "macos") {
+        vec!["/Applications/Android Studio.app/Contents/jbr/Contents/Home".into()]
+    } else {
+        vec![
+            "/opt/android-studio/jbr".into(),
+            user_home().join("android-studio/jbr"),
+            "/snap/android-studio/current/jbr".into(),
+            "/usr/local/android-studio/jbr".into(),
+        ]
+    };
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("bin/java").exists())
+}
 
 impl Sdk {
     pub fn candidates() -> Vec<PathBuf> {
@@ -59,7 +74,11 @@ impl Sdk {
                 found.push(PathBuf::from(value));
             }
         }
-        found.push(user_home().join("Library/Android/sdk"));
+        found.push(user_home().join(if cfg!(target_os = "macos") {
+            "Library/Android/sdk"
+        } else {
+            "Android/Sdk"
+        }));
         found
     }
 
@@ -105,11 +124,7 @@ impl Sdk {
         std::env::var_os("JAVA_HOME")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| {
-                Path::new(STUDIO_JBR)
-                    .exists()
-                    .then(|| PathBuf::from(STUDIO_JBR))
-            })
+            .or_else(studio_jbr)
     }
 
     pub fn path(&self, tool: Tool) -> PathBuf {
@@ -168,8 +183,10 @@ impl Sdk {
     /// avdmanager or sdkmanager, with a JDK.
     pub fn java_tool(&self, tool: Tool, home: &Home) -> Result<Command> {
         let mut command = self.with_env(Command::new(self.require(tool)?), home);
-        if std::env::var_os("JAVA_HOME").is_none() && Path::new(STUDIO_JBR).exists() {
-            command.env("JAVA_HOME", STUDIO_JBR);
+        if std::env::var_os("JAVA_HOME").is_none()
+            && let Some(jbr) = studio_jbr()
+        {
+            command.env("JAVA_HOME", jbr);
         }
         Ok(command)
     }

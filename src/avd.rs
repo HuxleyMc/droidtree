@@ -232,20 +232,11 @@ impl Avd {
         Ok(())
     }
 
-    /// Copies another template's AVD with an APFS clone, then makes the copy its own.
+    /// Copies another AVD, sharing blocks where the file system allows, then makes the copy its own.
     pub fn clone_from(&self, source: &Avd) -> Result<()> {
         self.delete()?;
         crate::paths::ensure_dir(self.home_dir())?;
-        let status = Command::new("cp")
-            .arg("-cR")
-            .arg(&source.dir)
-            .arg(&self.dir)
-            .status()
-            .context("running cp")?;
-        if !status.success() {
-            // Not on APFS: a plain copy works, only slower and larger.
-            process::output_text(Command::new("cp").arg("-R").arg(&source.dir).arg(&self.dir))?;
-        }
+        crate::host::clone_dir(&source.dir, &self.dir)?;
         let old = source.dir.to_string_lossy().into_owned();
         let new = self.dir.to_string_lossy().into_owned();
         for entry in std::fs::read_dir(&self.dir)? {

@@ -11,17 +11,11 @@ use anyhow::Result;
 use super::{Ctx, instance, progress};
 use crate::state::{self, Entry};
 
-/// Where read-only emulators keep their writes: `ANDROID_TMP`, or `/private/tmp/android-$USER`.
-pub fn overlay_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("ANDROID_TMP").filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir);
-    }
-    let user = crate::host::username().unwrap_or_default();
-    PathBuf::from(format!("/private/tmp/android-{user}"))
-}
-
-/// Files in `dir` that some process has open, from `lsof`.
+/// Files in `dir` that some process has open.
 fn open_files(dir: &Path) -> HashSet<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return proc_open_files(dir);
+    }
     let Ok(out) = crate::process::output(Command::new("lsof").arg("-Fn").arg("+d").arg(dir)) else {
         return HashSet::new();
     };
@@ -29,6 +23,21 @@ fn open_files(dir: &Path) -> HashSet<PathBuf> {
         .lines()
         .filter_map(|line| line.strip_prefix('n'))
         .map(PathBuf::from)
+        .collect()
+}
+
+/// Files in `dir` held open by this user's processes, from `/proc/<pid>/fd`, so Linux needs no lsof.
+fn proc_open_files(dir: &Path) -> HashSet<PathBuf> {
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return HashSet::new();
+    };
+    processes
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().parse::<u32>().is_ok())
+        .filter_map(|entry| std::fs::read_dir(entry.path().join("fd")).ok())
+        .flat_map(|fds| fds.filter_map(Result::ok))
+        .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        .filter(|target| target.starts_with(dir))
         .collect()
 }
 
@@ -82,7 +91,7 @@ fn leftovers(files: &[TempFile], open: &HashSet<PathBuf>, now: SystemTime) -> Ve
 }
 
 pub fn orphaned_overlays() -> Vec<Leftover> {
-    let dir = overlay_dir();
+    let dir = crate::host::emulator_temp_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };

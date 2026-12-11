@@ -1,6 +1,6 @@
 # droidtree
 
-Android emulators per git worktree, for coding agents. macOS on Apple Silicon only.
+Android emulators per git worktree, for coding agents. Runs on Apple Silicon Macs and x86_64 Linux.
 
 An Android Virtual Device grows to 15–20 GB, and running one per worktree multiplies that. droidtree builds each emulator configuration once as a sealed **template**, then runs **instances** of it with the emulator's `-read-only` flag. Instances write only to temporary files that are deleted when they stop. Every `up` starts clean, and several worktrees can run the same template at once.
 
@@ -14,7 +14,11 @@ droidtree skill install     # teach Claude Code (and other agents) how to use it
 droidtree doctor            # check the Android SDK and tools
 ```
 
-droidtree finds the Android SDK through `ANDROID_HOME`, or at `~/Library/Android/sdk`. It needs the `emulator`, `platform-tools` and `cmdline-tools;latest` packages.
+Homebrew works on both macOS and Linux. Without it, download the archive for your system from the [releases](https://github.com/HuxleyMc/droidtree/releases) and put `droidtree` on your `PATH`.
+
+droidtree finds the Android SDK through `ANDROID_HOME`, or where Android Studio puts it: `~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux. It needs the `emulator`, `platform-tools` and `cmdline-tools;latest` packages, and a JDK for `avdmanager` (Android Studio's own is found by itself, or set `JAVA_HOME`).
+
+On Linux the emulator needs KVM: virtualization turned on in the firmware, and your user in the `kvm` group (`sudo usermod -aG kvm $USER`, then log in again). `droidtree doctor` checks it.
 
 ## Quick start
 
@@ -22,12 +26,12 @@ Write a template to `~/.droidtree/templates/<name>.toml`:
 
 ```toml
 # ~/.droidtree/templates/pixel-sydney.toml
-system_image = "system-images;android-37.0;google_apis;arm64-v8a"
+system_image = "system-images;android-37.0;google_apis"   # droidtree adds this machine's ABI
 device = "pixel_9"
 ram_mb = 2048         # raised to the image's minimum if lower
 data_partition = "4G"
 sdcard = false
-gpu = "host"          # or "software" if WebViews crash (Android 17+ on a Mac)
+gpu = "host"          # or "software": if WebViews crash (Android 17+ on a Mac), or on a machine with no GPU
 reverse = [8081]      # adb reverse on every up; a worktree's .droidtree.toml can override
 
 [location]            # applied after every boot
@@ -61,7 +65,7 @@ droidtree adb logcat
 droidtree down
 ```
 
-A template can start from another one with `from = "<template>"`: droidtree clones its AVD (an APFS clone, so it is nearly free) and applies the new template's settings and provisioning on top.
+A template can start from another one with `from = "<template>"`: droidtree clones its AVD (nearly free on APFS, btrfs or XFS, which share the unchanged blocks; a full copy elsewhere) and applies the new template's settings and provisioning on top.
 
 ## Commands
 
@@ -86,7 +90,7 @@ All commands act on the worktree holding the current folder; `--worktree <path>`
 
 ### Kept instances
 
-`up --keep` copies the template's AVD for this worktree (an APFS clone: it uses disk only for what changes) and runs the copy writable, so installed apps, logins and data survive `down`. After that, every `up` in the worktree runs the copy, with or without `--keep`, until `down --discard` deletes it.
+`up --keep` copies the template's AVD for this worktree (on APFS, btrfs or XFS the copy uses disk only for what changes) and runs the copy writable, so installed apps, logins and data survive `down`. After that, every `up` in the worktree runs the copy, with or without `--keep`, until `down --discard` deletes it.
 
 - `down` powers Android off cleanly so the copy saves everything, which takes a few seconds longer than stopping a clean instance. A crashed emulator can lose recent changes; `down --discard` starts fresh.
 - Kept instances always cold boot: `--snapshot` does not apply.
@@ -112,7 +116,7 @@ permissions = ["CAMERA"]
 `~/.droidtree/config.toml`:
 
 ```toml
-max_running = 3              # default: worked out from host RAM (3 on a 16 GB Mac)
+max_running = 3              # default: worked out from host RAM (3 with 16 GB)
 default_template = "pixel-sydney"
 boot_timeout_secs = 240
 ```
@@ -151,7 +155,9 @@ scripts/check.sh                                  # what CI runs: fmt, clippy (w
 ln -s ../../scripts/pre-commit .git/hooks/pre-commit
 ```
 
-The toolchain is pinned in `rust-toolchain.toml`. Lints are set in `Cargo.toml` (clippy pedantic, no unsafe code).
+The toolchain is pinned in `rust-toolchain.toml`. Lints are set in `Cargo.toml` (clippy pedantic, no unsafe code). CI runs the checks on Ubuntu and macOS.
+
+`scripts/e2e.sh target/debug/droidtree` builds a template and runs clean and kept instances on real emulators. `.github/workflows/emulator.yml` runs it on a Linux runner with KVM, since macOS runners cannot run the emulator. Locally, `E2E_IMAGE` and `E2E_GPU` pick an image already installed, such as `E2E_IMAGE="system-images;android-37.0;google_apis" E2E_GPU=host`.
 
 ### Releasing
 
@@ -162,7 +168,7 @@ scripts/release.sh 0.2.0            # sets Cargo.toml's version, runs the checks
 git push origin main v0.2.0
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then builds the macOS arm64 binary with that version, attaches it to a GitHub release, and commits the new URL and SHA-256 to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
+Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then runs the checks and builds the binaries for Apple Silicon macOS and x86_64 Linux (a static musl build) with that version, attaches them to a GitHub release, and commits their URLs and SHA-256s to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
 
 Untagged builds report `git describe` against the latest tag (such as `0.2.0-3-gabc1234`), or the `Cargo.toml` version and commit before the first tag.
 

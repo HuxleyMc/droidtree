@@ -26,7 +26,7 @@ pub fn run(device: &Device, template: &Template, worktree: &WorktreeConfig) -> R
         let spec = format!("tcp:{port}");
         device
             .run(&["reverse", &spec, &spec])
-            .with_context(|| format!("forwarding port {port} from the emulator to this Mac"))?;
+            .with_context(|| format!("forwarding port {port} from the emulator to this machine"))?;
     }
     if let Some(location) = &template.location {
         // Location is a convenience: a failure is reported, not fatal.

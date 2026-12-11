@@ -1,0 +1,39 @@
+name: Emulator
+
+# Builds a template and runs real emulators, which only Linux runners can do: they have KVM, and
+# macOS runners cannot run the emulator at all.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Let this user use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+
+      # The runner image has the SDK and cmdline-tools; droidtree installs the system image itself.
+      - name: Install the emulator and platform tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools > /dev/null
+
+      - name: Run droidtree against real emulators
+        run: scripts/e2e.sh target/debug/droidtree
+
+      - name: Emulator logs
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP"/droidtree-e2e/home/logs/*.log || true

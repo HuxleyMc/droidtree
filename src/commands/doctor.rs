@@ -1,4 +1,4 @@
-//! `droidtree doctor`: what works on this Mac and what to fix.
+//! `droidtree doctor`: what works on this machine and what to fix.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -207,7 +207,7 @@ fn runtime_checks(ctx: &Ctx<'_>, checks: &mut Vec<Check>) -> Result<()> {
                 leftovers.len(),
                 host::human_size(bytes)
             ),
-            Some(crate::commands::gc::overlay_dir()),
+            Some(host::emulator_temp_dir()),
         ));
     }
 
@@ -227,18 +227,33 @@ pub fn checks(ctx: &Ctx<'_>) -> Result<Vec<Check>> {
         || "unknown RAM".into(),
         |b| format!("{:.0} GB RAM", host::gib(b)),
     );
-    let macos = host::macos_version().unwrap_or_else(|| "unknown".into());
-    let host_status = if cfg!(target_os = "macos") && arch == "aarch64" {
-        Status::Ok
+    let (host_status, support) = if host::supported() {
+        (Status::Ok, "")
     } else {
-        Status::Warn
+        (
+            Status::Warn,
+            "; droidtree supports Apple Silicon Macs and x86_64 Linux",
+        )
     };
     checks.push(check(
         "host",
         host_status,
-        format!("macOS {macos}, {arch}, {ram}"),
+        format!("{}, {arch}, {ram}{support}", host::os_name()),
         None,
     ));
+    if let Some(usable) = host::kvm_usable() {
+        checks.push(if usable {
+            check("kvm", Status::Ok, "usable", Some("/dev/kvm".into()))
+        } else {
+            check(
+                "kvm",
+                Status::Fail,
+                "the emulator needs KVM: turn on virtualization in the firmware, then add yourself to the \
+                 kvm group (sudo usermod -aG kvm $USER) and log in again",
+                Some("/dev/kvm".into()),
+            )
+        });
+    }
 
     sdk_checks(&mut checks);
 

@@ -96,6 +96,14 @@ const LOG_HEADER: &str = "--- droidtree ";
 
 /// Starts the emulator detached, in its own process group, with output appended to `log`.
 pub fn spawn(sdk: &Sdk, home: &Home, launch: &Launch<'_>, log: &Path) -> Result<Spawned> {
+    // Without KVM the emulator exits at once; say why rather than report a crash.
+    if crate::host::kvm_usable() == Some(false) {
+        fail!(
+            Failure,
+            "The emulator needs KVM, and this user cannot use /dev/kvm. Turn on virtualization in the firmware, \
+             add yourself to the kvm group (sudo usermod -aG kvm $USER) and log in again. Check with: droidtree doctor"
+        );
+    }
     crate::paths::ensure_dir(&home.logs_dir())?;
     let file = OpenOptions::new()
         .create(true)
@@ -233,7 +241,7 @@ pub fn wait_for_boot(
             fail!(
                 BootTimeout,
                 "{} did not finish booting within {}s. Last lines of {}:\n{}\nRaise boot_timeout_secs in \
-                 ~/.droidtree/config.toml if this Mac is busy.",
+                 ~/.droidtree/config.toml if this machine is busy.",
                 device.serial,
                 timeout.as_secs(),
                 log.display(),

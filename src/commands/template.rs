@@ -43,6 +43,18 @@ fn check_disk(ctx: &Ctx<'_>, template: &Template, snapshot: bool) -> Result<()> 
 
 fn ensure_image(ctx: &Ctx<'_>, sdk: &Sdk, template: &Template) -> Result<()> {
     let image = template.image()?;
+    let host_abi = crate::host::image_abi();
+    if image.abi != host_abi {
+        fail!(
+            BadConfig,
+            "system_image {} is for {}, but this machine runs {host_abi} images at full speed. Leave the ABI off \
+             (\"system-images;{};{}\") and droidtree uses this machine's.",
+            image.package,
+            image.abi,
+            image.platform,
+            image.tag
+        );
+    }
     if sdk.image_installed(&image) {
         return Ok(());
     }
@@ -269,7 +281,7 @@ fn build_reserved(
     let avd = Avd::new(ctx.home, name);
     let image = template.image()?;
     if let Some(parent) = parent {
-        progress!("copying template {} (APFS clone)", parent.name);
+        progress!("copying template {}", parent.name);
         avd.clone_from(parent)?;
     } else {
         progress!("creating AVD {name} from {}", image.package);

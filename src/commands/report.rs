@@ -3,9 +3,8 @@
 //! droidtree makes no network calls: it builds a URL and opens it in the browser.
 
 use std::fmt::Write as _;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
 
@@ -137,8 +136,8 @@ fn template_in_use(ctx: &Ctx<'_>, instance: Option<&Entry>) -> Option<(String, b
 fn system_section(ctx: &Ctx<'_>, instance: Option<&Entry>, running: usize) -> Result<String> {
     let mut lines = vec![format!("droidtree {}", crate::VERSION)];
     lines.push(format!(
-        "macOS {}, {}, {}",
-        host::macos_version().unwrap_or_else(|| "unknown".into()),
+        "{}, {}, {}",
+        host::os_name(),
         std::env::consts::ARCH,
         host::ram_bytes().map_or_else(
             || "unknown RAM".into(),
@@ -270,17 +269,6 @@ fn read_summary(summary: &str) -> Result<String> {
     Ok(text.trim().to_string())
 }
 
-fn copy_to_clipboard(text: &str) -> bool {
-    let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() else {
-        return false;
-    };
-    let written = child
-        .stdin
-        .take()
-        .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
-    written && child.wait().is_ok_and(|status| status.success())
-}
-
 pub fn run(ctx: &Ctx<'_>, args: &ReportArgs) -> Result<()> {
     let summary = read_summary(&args.summary)?;
     if summary.is_empty() {
@@ -331,27 +319,30 @@ pub fn run(ctx: &Ctx<'_>, args: &ReportArgs) -> Result<()> {
         let path = ctx.home.reports_dir().join(format!("{stamp}.md"));
         let markdown = fields.markdown();
         write_atomic(&path, markdown.as_bytes())?;
-        let copied = copy_to_clipboard(&markdown);
+        let copied = host::copy_to_clipboard(&markdown);
         let note = if copied {
             "The full report is on the clipboard: paste it here, replacing this line."
         } else {
             "The report was too long for the link; attach the saved report file."
         };
-        written = Some(path);
+        written = Some((path, copied));
         fit(&fields, note).url()
     };
-    let status = Command::new("open")
-        .arg(&url)
-        .status()
-        .context("running open")?;
-    if !status.success() {
+    if !host::open_url(&url) {
         fail!(
             Failure,
             "Could not open the browser. Run droidtree report again with --print and open the URL yourself."
         );
     }
-    if let Some(path) = written {
-        progress!("the report was too long for a link; saved it and copied it to the clipboard");
+    if let Some((path, copied)) = written {
+        progress!(
+            "the report was too long for a link; saved it{}",
+            if copied {
+                " and copied it to the clipboard"
+            } else {
+                ""
+            }
+        );
         println!("{}", path.display());
     }
     println!("Opened a prefilled issue in your browser; review and submit it.");
