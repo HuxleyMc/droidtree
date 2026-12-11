@@ -140,4 +140,15 @@ ln -s ../../scripts/pre-commit .git/hooks/pre-commit
 
 The toolchain is pinned in `rust-toolchain.toml`. Lints are set in `Cargo.toml` (clippy pedantic, no unsafe code).
 
-Releases come from git tags: pushing `v1.2.3` builds the macOS arm64 binary, attaches it to a GitHub release and updates the Homebrew formula in `HuxleyMc/homebrew-tap`. The tag must match the version in `Cargo.toml`, and `droidtree --version` reports it. Untagged builds report `git describe` against the latest tag.
+### Releasing
+
+Releases come from git tags, and the binary's version comes from the tag:
+
+```sh
+scripts/release.sh 0.2.0            # sets Cargo.toml's version, runs the checks, commits, tags v0.2.0
+git push origin main v0.2.0
+```
+
+Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then builds the macOS arm64 binary with that version, attaches it to a GitHub release, and commits the new URL and SHA-256 to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
+
+Untagged builds report `git describe` against the latest tag (such as `0.2.0-3-gabc1234`), or the `Cargo.toml` version and commit before the first tag.

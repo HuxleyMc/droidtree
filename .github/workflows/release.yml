@@ -1,0 +1,86 @@
+name: Release
+
+# Push a tag such as v0.2.0 (see scripts/release.sh). The tag must match Cargo.toml's version.
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  release:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          manifest=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "droidtree") | .version')
+          if [ "$version" != "$manifest" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $manifest"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+      - name: Build
+        env:
+          DROIDTREE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cargo build --release --locked --target "$TARGET"
+          binary="target/$TARGET/release/droidtree"
+          "$binary" --version | grep -qx "droidtree $DROIDTREE_VERSION"
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          archive="droidtree-$VERSION-$TARGET.tar.gz"
+          tar -czf "$archive" -C "target/$TARGET/release" droidtree
+          shasum -a 256 "$archive" > "$archive.sha256"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "$archive.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+            --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
+      # Needs HOMEBREW_TAP_TOKEN: a fine-grained token with contents: write on HuxleyMc/homebrew-tap only.
+      - uses: actions/checkout@v4
+        with:
+          repository: HuxleyMc/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update the Homebrew formula
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          mkdir -p homebrew-tap/Formula
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" \
+            packaging/droidtree.rb.in > homebrew-tap/Formula/droidtree.rb
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/droidtree.rb
+          git commit -m "droidtree $VERSION"
+          git push

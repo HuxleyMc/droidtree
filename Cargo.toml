@@ -5,7 +5,6 @@ edition = "2024"
 rust-version = "1.100"
 description = "Android emulators per git worktree, for coding agents"
 repository = "https://github.com/HuxleyMc/droidtree"
-license = "MIT"
 publish = false
 
 [dependencies]
