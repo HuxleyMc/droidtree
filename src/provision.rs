@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::device::Device;
-use crate::error::fail;
+use crate::error::{Code, fail, failure};
 use crate::template::Template;
 
 macro_rules! step {
@@ -35,6 +35,14 @@ pub fn check_files(name: &str, template: &Template) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A provisioning step that fails is a problem in the template, not a droidtree bug.
+fn step_failed(step: &str, error: &anyhow::Error) -> anyhow::Error {
+    failure(
+        Code::Failure,
+        format!("{step} failed: {error:#}. Fix the template and build it again."),
+    )
 }
 
 pub fn settings_commands(template: &Template) -> Vec<String> {
@@ -91,13 +99,15 @@ pub fn run(device: &Device, template: &Template) -> Result<()> {
         let path = apk.to_string_lossy();
         device
             .run_long(&["install", "-r", "-g", &path], Duration::from_secs(300))
-            .with_context(|| format!("installing {}", apk.display()))?;
+            .map_err(|error| step_failed(&format!("installing {}", apk.display()), &error))?;
     }
     for command in &template.provision.shell {
         step!("shell: {command}");
         device
             .shell_within(command, Duration::from_secs(120))
-            .with_context(|| format!("[provision] shell step \"{command}\" failed"))?;
+            .map_err(|error| {
+                step_failed(&format!("[provision] shell step \"{command}\""), &error)
+            })?;
     }
     if !template.provision.root_shell.is_empty() {
         step!("restarting adb as root");
@@ -107,7 +117,12 @@ pub fn run(device: &Device, template: &Template) -> Result<()> {
             step!("root shell: {command}");
             device
                 .shell_within(command, Duration::from_secs(120))
-                .with_context(|| format!("[provision] root_shell step \"{command}\" failed"))?;
+                .map_err(|error| {
+                    step_failed(
+                        &format!("[provision] root_shell step \"{command}\""),
+                        &error,
+                    )
+                })?;
         }
         device.run(&["unroot"])?;
         device.wait_for_device(Duration::from_secs(60))?;

@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 
 use super::{Ctx, progress};
 use crate::device::{Device, shell_quote};
-use crate::error::fail;
+use crate::error::{Code, fail, failure};
 use crate::sdk::{Sdk, Tool};
 use crate::template::{Grant, Template};
 use crate::worktree::WorktreeConfig;
@@ -94,7 +94,7 @@ pub fn install(ctx: &Ctx<'_>, apks: &[PathBuf]) -> Result<()> {
     progress!("installing on {}", entry.serial());
     let output = device
         .run_long(&args, std::time::Duration::from_secs(600))
-        .context("adb install failed")?;
+        .map_err(|error| failure(Code::Failure, format!("adb install failed: {error:#}")))?;
     if !output.trim().is_empty() {
         eprintln!("{}", output.trim());
     }

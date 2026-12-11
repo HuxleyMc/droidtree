@@ -65,12 +65,11 @@ impl Device {
                 String::from_utf8_lossy(&out.stderr),
                 String::from_utf8_lossy(&out.stdout)
             );
-            bail!(
-                "adb -s {} {} failed: {}",
-                self.serial,
-                args.join(" "),
-                text.trim()
-            );
+            let detail = match text.trim() {
+                "" => out.status.to_string(),
+                output => output.to_string(),
+            };
+            bail!("adb -s {} {} failed: {detail}", self.serial, args.join(" "));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
