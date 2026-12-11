@@ -19,7 +19,7 @@ droidtree down                    # stop it when you are done
 
 - `up` is idempotent: if this worktree's emulator is already running it prints it and exits 0. It returns only once Android has booted and the template's on-boot steps (port forwarding, location) are done, so the next command can use the emulator right away.
 - Run droidtree from inside the worktree. Your shell does not keep environment variables between commands, so use `droidtree adb ...` and `droidtree exec -- ...` instead of exporting `ANDROID_SERIAL`.
-- `droidtree ls --json` lists every running emulator with its `serial`, `worktree`, `template` and `status`; the entry with `"current": true` is yours.
+- `droidtree ls --json` lists every running emulator under `instances`, with its `serial`, `worktree`, `template`, `status` and `kept`; the entry with `"current": true` is yours. Kept copies, running or stopped, are listed under `kept` (see below).
 
 ## Rules
 
@@ -28,11 +28,18 @@ droidtree down                    # stop it when you are done
 - Only stop your own worktree's emulator (`droidtree down`). Never stop, kill or `down --worktree` another worktree's emulator, even when the limit is reached.
 - Do not build, edit or remove templates (`droidtree template build | edit | rm`) unless the user asks you to.
 - Every `up` starts clean, unless the worktree has a kept copy (below). Otherwise nothing from a previous session survives `down`: reinstall the app, and redo logins or other setup, each time.
-- Do not use `up --keep` or `down --discard` unless the user asks. `down --discard` deletes the user's kept emulator state.
+- Use `up --keep` only when the user wants the emulator's state (installed apps, logins, data) to last between sessions, whether or not they name the flag. Use `down --discard` only when they ask to delete that state or start fresh: it cannot be undone.
 
 ## Kept copies
 
-A worktree may have a kept copy, made by `up --keep`: an emulator whose apps, logins and data survive `down`. `up` and `ls` print `kept: true` for it, and `up` then always runs it. Do not repeat setup that is already there. `down` on a kept emulator takes a few seconds longer, because it shuts Android down cleanly; let it finish. `up --template <other>` fails with exit code 2 while the copy exists: tell the user rather than discarding it.
+A worktree may have a kept copy, made by `up --keep`: an emulator whose apps, logins and data survive `down`.
+
+- Once the copy exists, every `up` in the worktree runs it; `--keep` is not needed again. Do not repeat setup that is already there.
+- A running emulator cannot become a kept one. If a clean one is already running, `up --keep` only prints it with a note: run `droidtree down`, then `droidtree up --keep`, and redo the setup once.
+- `up` prints `kept: true` for a kept emulator, and `ls --json` gives it `"kept": true` under `instances`. The top-level `kept` list holds every copy, running or stopped, with `worktree`, `template`, `running`, `orphaned` (its worktree was deleted) and `current` (it is this worktree's).
+- Kept copies always cold boot; `up --snapshot` is ignored for them.
+- `down` on a kept emulator takes a few seconds longer, because it shuts Android down cleanly; let it finish.
+- `up --template <other>` fails with exit code 2 while the copy exists: tell the user rather than discarding it.
 
 ## Choosing a template
 

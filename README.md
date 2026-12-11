@@ -93,6 +93,7 @@ All commands act on the worktree holding the current folder; `--worktree <path>`
 - The copy no longer depends on the template. Rebuilding or editing the template leaves it as it was (`up` says so); `down --discard` and `up --keep` start again from the new build. Removing the template's AVD leaves it working, but its TOML file is still needed.
 - `up --template <other>` fails with exit code 2 while the worktree has a copy of a different template.
 - A copy grows as the instance writes, up to about the template's `data_partition`, and never shrinks. `gc` deletes the copies of deleted worktrees.
+- A running clean emulator cannot become a kept one: `down`, then `up --keep`.
 
 ### Per-worktree settings
 

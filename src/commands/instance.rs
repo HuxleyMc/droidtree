@@ -491,12 +491,15 @@ struct KeptRow {
     running: bool,
     /// Its worktree is gone; droidtree gc deletes it.
     orphaned: bool,
+    /// It belongs to the worktree ls ran in.
+    current: bool,
 }
 
-fn kept_rows(ctx: &Ctx<'_>, state: &state::State) -> Vec<KeptRow> {
+fn kept_rows(ctx: &Ctx<'_>, state: &state::State, current: Option<&Path>) -> Vec<KeptRow> {
     kept::list(ctx.home)
         .into_iter()
         .map(|kept| KeptRow {
+            current: current == Some(kept.info.worktree.as_path()),
             running: state.entries.iter().any(|entry| {
                 entry.kept
                     && entry.process_alive()
@@ -519,7 +522,7 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
         .iter()
         .map(|entry| row(ctx, entry, current.as_deref()))
         .collect();
-    let kept = kept_rows(ctx, &state);
+    let kept = kept_rows(ctx, &state, current.as_deref());
     let max_running = ctx.config.max_running();
     if json {
         let list = InstanceList {

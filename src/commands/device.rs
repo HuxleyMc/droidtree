@@ -102,10 +102,12 @@ pub fn install(ctx: &Ctx<'_>, apks: &[PathBuf]) -> Result<()> {
     let template = Template::load(ctx.home, &entry.template)?;
     let worktree_config = WorktreeConfig::load(&worktree)?;
     let mut failures = Vec::new();
+    let mut applied = false;
     for grant in grants(&template, &worktree_config) {
         if !device.package_installed(&grant.package) {
             continue;
         }
+        applied = true;
         for permission in grant.qualified_permissions() {
             let command = format!(
                 "pm grant {} {}",
@@ -119,6 +121,13 @@ pub fn install(ctx: &Ctx<'_>, apks: &[PathBuf]) -> Result<()> {
                 }
             }
         }
+    }
+    if !applied {
+        progress!(
+            "no permission grants to apply: template {} and {} name none for an installed package",
+            entry.template,
+            crate::worktree::FILE_NAME
+        );
     }
     crate::gpu::report_crash(ctx.home, &entry.serial());
     if !failures.is_empty() {
