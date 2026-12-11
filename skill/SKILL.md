@@ -70,7 +70,7 @@ A worktree may have a kept copy, made by `up --keep`: an emulator whose apps, lo
 
 ## WebView crashes
 
-If droidtree prints that a WebView crashed because of OpenGL ES, the template uses `gpu = "host"`, which cannot run WebViews on Android 17+ on a Mac. Tell the user to set `gpu = "software"` in the template. It is not a bug in their app.
+If droidtree prints that a WebView crashed because of OpenGL ES, the template uses `gpu = "host"`, which cannot run WebViews on Android 17+ on a Mac (droidtree only watches for this on macOS). Tell the user to set `gpu = "software"` in the template. It is not a bug in their app.
 
 ## Out of scope
 

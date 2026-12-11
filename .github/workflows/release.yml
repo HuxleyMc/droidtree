@@ -7,13 +7,18 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  TARGET: aarch64-apple-darwin
 
 jobs:
-  release:
-    runs-on: macos-15
-    permissions:
-      contents: write
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-15
+          # musl: a static binary that runs on any x86_64 Linux, whatever its glibc.
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,7 +33,12 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends musl-tools
+
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
 
       - name: Check
         run: |
@@ -39,28 +49,44 @@ jobs:
       - name: Build
         env:
           DROIDTREE_VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
         run: |
           cargo build --release --locked --target "$TARGET"
-          binary="target/$TARGET/release/droidtree"
-          "$binary" --version | grep -qx "droidtree $DROIDTREE_VERSION"
+          "target/$TARGET/release/droidtree" --version | grep -qx "droidtree $DROIDTREE_VERSION"
 
       - name: Package
-        id: package
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
         run: |
-          archive="droidtree-$VERSION-$TARGET.tar.gz"
+          mkdir dist
+          archive="dist/droidtree-$VERSION-$TARGET.tar.gz"
           tar -czf "$archive" -C "target/$TARGET/release" droidtree
-          shasum -a 256 "$archive" > "$archive.sha256"
-          echo "archive=$archive" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(cut -d' ' -f1 "$archive.sha256")" >> "$GITHUB_OUTPUT"
+          (cd dist && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          ARCHIVE: ${{ steps.package.outputs.archive }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ARCHIVE" "$ARCHIVE.sha256" \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
 
       # Needs HOMEBREW_TAP_TOKEN: a fine-grained token with contents: write on HuxleyMc/homebrew-tap only.
@@ -71,16 +97,25 @@ jobs:
           path: homebrew-tap
 
       - name: Update the Homebrew formula
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          SHA256: ${{ steps.package.outputs.sha256 }}
         run: |
+          version="${GITHUB_REF_NAME#v}"
+          # Each archive's checksum fills @SHA256_<TARGET>@, such as @SHA256_X86_64_UNKNOWN_LINUX_MUSL@.
+          set -- -e "s/@VERSION@/$version/g"
+          for file in dist/*.sha256; do
+            target=$(basename "$file" .tar.gz.sha256)
+            target=${target#droidtree-$version-}
+            key=$(echo "$target" | tr 'a-z-' 'A-Z_')
+            set -- "$@" -e "s/@SHA256_${key}@/$(cut -d' ' -f1 "$file")/g"
+          done
           mkdir -p homebrew-tap/Formula
-          sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHA256@/$SHA256/g" \
-            packaging/droidtree.rb.in > homebrew-tap/Formula/droidtree.rb
+          sed "$@" packaging/droidtree.rb.in > homebrew-tap/Formula/droidtree.rb
+          if grep -q '@[A-Z0-9_]*@' homebrew-tap/Formula/droidtree.rb; then
+            echo "::error::A placeholder in the formula was not filled"
+            exit 1
+          fi
           cd homebrew-tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/droidtree.rb
-          git commit -m "droidtree $VERSION"
+          git commit -m "droidtree $version"
           git push

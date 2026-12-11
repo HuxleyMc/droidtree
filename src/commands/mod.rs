@@ -133,8 +133,8 @@ pub fn reserve(ctx: &Ctx<'_>, request: &Reservation<'_>) -> Result<Reserved> {
             fail!(
                 LimitReached,
                 "droidtree is already running {} emulator(s), its limit (max_running = {max}):\n{}\n\
-                 Stop your own with droidtree down, or raise max_running in ~/.droidtree/config.toml if this Mac \
-                 has memory to spare. droidtree never stops another worktree's emulator.",
+                 Stop your own with droidtree down, or raise max_running in ~/.droidtree/config.toml if this \
+                 machine has memory to spare. droidtree never stops another worktree's emulator.",
                 state.entries.len(),
                 running.join("\n")
             );

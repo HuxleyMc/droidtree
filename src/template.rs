@@ -111,7 +111,8 @@ pub struct Template {
 pub const DEFAULT_RAM_MB: u32 = 2048;
 pub const DEFAULT_DATA_PARTITION: &str = "4G";
 
-/// A system image package path: `system-images;android-37.0;google_apis;arm64-v8a`.
+/// A system image package path: `system-images;android-37.0;google_apis;arm64-v8a`. Without the
+/// ABI, droidtree uses this machine's, so one template file works on a Mac and on a Linux PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemImage {
     pub package: String,
@@ -123,23 +124,25 @@ pub struct SystemImage {
 impl SystemImage {
     pub fn parse(package: &str) -> Result<Self> {
         let parts: Vec<&str> = package.split(';').collect();
-        match parts.as_slice() {
-            ["system-images", platform, tag, abi]
-                if !platform.is_empty() && !tag.is_empty() && !abi.is_empty() =>
-            {
-                Ok(Self {
-                    package: package.to_string(),
-                    platform: (*platform).to_string(),
-                    tag: (*tag).to_string(),
-                    abi: (*abi).to_string(),
-                })
-            }
-            _ => fail!(
+        let (platform, tag, abi) = match parts.as_slice() {
+            ["system-images", platform, tag] => (*platform, *tag, crate::host::image_abi()),
+            ["system-images", platform, tag, abi] => (*platform, *tag, *abi),
+            _ => ("", "", ""),
+        };
+        if platform.is_empty() || tag.is_empty() || abi.is_empty() {
+            fail!(
                 BadConfig,
-                "system_image \"{package}\" should look like \"system-images;android-37.0;google_apis;arm64-v8a\". \
-                 List installed and available images with: sdkmanager --list"
-            ),
+                "system_image \"{package}\" should look like \"system-images;android-37.0;google_apis\" (droidtree \
+                 adds this machine's ABI, {}). List installed and available images with: sdkmanager --list",
+                crate::host::image_abi()
+            );
         }
+        Ok(Self {
+            package: format!("system-images;{platform};{tag};{abi}"),
+            platform: platform.to_string(),
+            tag: tag.to_string(),
+            abi: abi.to_string(),
+        })
     }
 
     /// Play Store images cannot run `adb root`.
@@ -382,6 +385,23 @@ shell = ["settings put secure immersive_mode_confirmations confirmed"]
             ]
         );
         assert_eq!(template.image().unwrap().tag, "google_apis");
+    }
+
+    #[test]
+    fn image_without_abi_uses_this_machines() {
+        let image = SystemImage::parse("system-images;android-35;google_apis").unwrap();
+        let abi = crate::host::image_abi();
+        assert_eq!(image.abi, abi);
+        assert_eq!(
+            image.package,
+            format!("system-images;android-35;google_apis;{abi}")
+        );
+        assert_eq!(
+            image.relative_dir(),
+            PathBuf::from(format!("system-images/android-35/google_apis/{abi}"))
+        );
+        assert!(SystemImage::parse("system-images;android-35").is_err());
+        assert!(SystemImage::parse("system-images;;google_apis").is_err());
     }
 
     #[test]

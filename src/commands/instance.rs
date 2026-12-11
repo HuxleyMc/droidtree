@@ -321,7 +321,7 @@ fn start(
                 kept
             } else {
                 progress!(
-                    "copying template {} for this worktree to keep (APFS clone)",
+                    "copying template {} for this worktree to keep",
                     entry.template
                 );
                 kept::create(ctx.home, worktree, &entry.template)?
@@ -385,7 +385,9 @@ fn start(
             return Err(error);
         }
     };
-    if template.gpu == Gpu::Host
+    // Only the Mac's host GPU path lacks the OpenGL ES 3.1 that WebViews on Android 17+ need.
+    if cfg!(target_os = "macos")
+        && template.gpu == Gpu::Host
         && device.api_level().unwrap_or(0) >= crate::gpu::FIRST_AFFECTED_API
         && let Err(error) = crate::gpu::start_watcher(ctx.home, &entry.serial(), &entry.template)
     {
