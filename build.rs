@@ -15,12 +15,15 @@ fn git(args: &[&str]) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=DROIDTREE_VERSION");
-    if let Some(git_dir) = git(&["rev-parse", "--git-dir"]) {
-        for name in ["HEAD", "packed-refs", "refs/tags"] {
-            let path = Path::new(&git_dir).join(name);
-            if path.exists() {
-                println!("cargo:rerun-if-changed={}", path.display());
-            }
+    // HEAD only names the branch; a commit changes the branch's ref file. --git-path finds
+    // each in the right place for linked worktrees too.
+    let mut watched = vec!["HEAD".to_string(), "packed-refs".into(), "refs/tags".into()];
+    watched.extend(git(&["symbolic-ref", "-q", "HEAD"]));
+    for name in watched {
+        if let Some(path) = git(&["rev-parse", "--git-path", &name])
+            && Path::new(&path).exists()
+        {
+            println!("cargo:rerun-if-changed={path}");
         }
     }
     let package = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();

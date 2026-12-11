@@ -33,7 +33,7 @@ droidtree down                    # stop it when you are done
 
 `droidtree template ls` lists templates. `up` picks one in this order: `--template <name>`, `template` in the worktree's `.droidtree.toml`, `default_template` in `~/.droidtree/config.toml`, or the only built template. Templates on Play Store images (`google_apis_playstore`) cannot run `adb root`.
 
-`up --snapshot` boots in seconds from the template's boot snapshot, if the template was built with one. `up --window` shows the emulator window; use it only when the user wants to watch.
+`up` cold boots, which takes about 10–30 seconds. `up --snapshot` is ready in about 5 seconds from the template's boot snapshot, if the template was built with one (`template ls` shows `snapshot`). `up --window` shows the emulator window; use it only when the user wants to watch.
 
 ## Exit codes
 

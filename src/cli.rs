@@ -37,7 +37,7 @@ pub enum Command {
     /// List running emulators.
     Ls(JsonArg),
 
-    /// Print `export ANDROID_SERIAL=...` for this worktree's emulator, for direnv.
+    /// Print "export ANDROID_SERIAL=..." for this worktree's emulator, for direnv.
     Env,
 
     /// Install APKs (several are installed together as splits), then apply the template's grants.
@@ -153,7 +153,7 @@ pub enum TemplateCommand {
     /// Create the template's AVD, cold boot it, provision it and seal it.
     Build {
         name: String,
-        /// Also save a boot snapshot, so `up --snapshot` is ready in seconds.
+        /// Also save a boot snapshot, so up --snapshot is ready in seconds.
         #[arg(long)]
         snapshot: bool,
     },
@@ -174,10 +174,10 @@ pub struct JsonArg {
 
 #[derive(Debug, Args)]
 pub struct UpArgs {
-    /// Template to run; defaults to .droidtree.toml's, then config.toml's `default_template`.
+    /// Template to run; defaults to .droidtree.toml's, then config.toml's default_template.
     #[arg(long, short)]
     pub template: Option<String>,
-    /// Boot from the template's snapshot (needs `template build --snapshot`).
+    /// Boot from the template's snapshot (needs template build --snapshot).
     #[arg(long)]
     pub snapshot: bool,
     /// Show the emulator window.
