@@ -19,7 +19,10 @@ fi
 sed -i '' "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
 cargo update --workspace --quiet
 scripts/check.sh
-git commit -q -am "Release $version"
+# Cargo.toml may already have this version (the first release).
+if [ -n "$(git status --porcelain)" ]; then
+  git commit -q -am "Release $version"
+fi
 git tag -a "v$version" -m "droidtree $version"
 echo "Tagged v$version; this build reports: $(cargo run --quiet -- --version)"
 echo "Push with: git push origin main v$version"
