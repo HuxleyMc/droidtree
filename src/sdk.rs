@@ -17,6 +17,13 @@ pub enum Tool {
 }
 
 impl Tool {
+    pub const ALL: [Tool; 4] = [
+        Tool::Emulator,
+        Tool::Adb,
+        Tool::Avdmanager,
+        Tool::Sdkmanager,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Tool::Emulator => "emulator",
@@ -71,6 +78,38 @@ impl Sdk {
                     .join(", ")
             ),
         }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The installed version of the SDK package that provides the tool, from its `source.properties`.
+    pub fn version(&self, tool: Tool) -> Option<String> {
+        let dir = self.path(tool).parent()?.to_path_buf();
+        // emulator and platform-tools keep it beside the binary; cmdline-tools one level up.
+        let file = [
+            dir.join("source.properties"),
+            dir.parent()?.join("source.properties"),
+        ]
+        .into_iter()
+        .find(|path| path.exists())?;
+        let text = std::fs::read_to_string(file).ok()?;
+        text.lines()
+            .find_map(|line| line.strip_prefix("Pkg.Revision="))
+            .map(|value| value.trim().to_string())
+    }
+
+    /// The JDK avdmanager and sdkmanager will use, if any.
+    pub fn java_home() -> Option<PathBuf> {
+        std::env::var_os("JAVA_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                Path::new(STUDIO_JBR)
+                    .exists()
+                    .then(|| PathBuf::from(STUDIO_JBR))
+            })
     }
 
     pub fn path(&self, tool: Tool) -> PathBuf {

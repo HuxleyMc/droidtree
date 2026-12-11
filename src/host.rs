@@ -1,6 +1,6 @@
 //! Facts about the Mac droidtree runs on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::process::output_text;
@@ -12,6 +12,29 @@ pub fn ram_bytes() -> Option<u64> {
         .trim()
         .parse()
         .ok()
+}
+
+pub fn macos_version() -> Option<String> {
+    output_text(Command::new("sw_vers").arg("-productVersion"))
+        .ok()
+        .map(|text| text.trim().to_string())
+}
+
+pub fn username() -> Option<String> {
+    std::env::var("USER")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            output_text(Command::new("id").arg("-un"))
+                .ok()
+                .map(|text| text.trim().to_string())
+        })
+}
+
+/// The adb server's own log, which explains disconnects.
+pub fn adb_server_log() -> PathBuf {
+    let tmp = std::env::var_os("TMPDIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    tmp.join(format!("adb.{}.log", rustix::process::getuid().as_raw()))
 }
 
 /// Bytes free to an unprivileged user on the volume holding `path` (or its nearest existing ancestor).

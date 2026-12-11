@@ -75,6 +75,10 @@ impl Home {
         self.root.join("run")
     }
 
+    pub fn reports_dir(&self) -> PathBuf {
+        self.root.join("reports")
+    }
+
     pub fn last_error_file(&self) -> PathBuf {
         self.root.join("last-error.json")
     }

@@ -21,6 +21,23 @@ pub enum Code {
 }
 
 impl Code {
+    #[cfg(test)]
+    pub const ALL: [Code; 13] = [
+        Code::Failure,
+        Code::Usage,
+        Code::NotInWorktree,
+        Code::SdkMissing,
+        Code::NoTemplate,
+        Code::LimitReached,
+        Code::NotRunning,
+        Code::BootTimeout,
+        Code::EmulatorExited,
+        Code::TemplateBusy,
+        Code::RootUnavailable,
+        Code::DiskFull,
+        Code::BadConfig,
+    ];
+
     pub fn number(self) -> i32 {
         self as i32
     }
@@ -76,5 +93,31 @@ pub fn classify(error: &anyhow::Error) -> (Code, bool) {
     match error.downcast_ref::<Failure>() {
         Some(failure) => (failure.code, failure.code.unexpected()),
         None => (Code::Failure, true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Code;
+
+    /// The skill's table is how agents learn the codes, so it must list each one.
+    #[test]
+    fn skill_lists_every_exit_code() {
+        let skill = crate::skill::SKILL;
+        for code in Code::ALL {
+            let row = format!("| {} |", code.number());
+            assert!(
+                skill.contains(&row),
+                "SKILL.md has no row for exit code {}",
+                code.number()
+            );
+        }
+    }
+
+    #[test]
+    fn codes_are_distinct() {
+        let mut numbers: Vec<i32> = Code::ALL.iter().map(|c| c.number()).collect();
+        numbers.dedup();
+        assert_eq!(numbers.len(), Code::ALL.len());
     }
 }

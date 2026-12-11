@@ -1,7 +1,10 @@
 //! Command implementations.
 
 mod device;
+mod doctor;
 mod instance;
+mod report;
+mod skill;
 mod template;
 
 use std::path::{Path, PathBuf};
@@ -9,7 +12,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 
-use crate::cli::{Cli, Command, InternalCommand, TemplateCommand};
+use crate::cli::{Cli, Command, InternalCommand, SkillCommand, TemplateCommand};
 use crate::config::Config;
 use crate::error::{Code, fail, failure};
 use crate::paths::Home;
@@ -76,6 +79,12 @@ pub fn run(home: &Home, cli: Cli) -> Result<ExitCode> {
         Command::Install { apks } => device::install(&ctx, &apks)?,
         Command::Adb { args } => return device::adb(&ctx, &args),
         Command::Exec { command } => return device::exec(&ctx, &command),
+        Command::Doctor { json, adb_log } => doctor::run(&ctx, json, adb_log)?,
+        Command::Skill(SkillCommand::Install { project, dir }) => {
+            skill::install(&ctx, project, dir)?;
+        }
+        Command::Skill(SkillCommand::Show) => skill::show(),
+        Command::Report(args) => report::run(&ctx, &args)?,
         Command::Internal(InternalCommand::WatchGpu { serial, template }) => {
             crate::gpu::watch(home, &serial, &template)?;
         }

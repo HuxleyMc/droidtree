@@ -1,0 +1,42 @@
+# `droidtree report` fills these fields from URL parameters named after each field's id.
+# Keep the ids in step with src/commands/report.rs.
+name: Bug report
+description: droidtree did something wrong. `droidtree report` fills this in for you.
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: What you ran and what happened, in plain words.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: system
+    attributes:
+      label: System
+      description: droidtree, macOS and SDK versions, the template in use, and doctor results.
+      render: text
+  - type: textarea
+    id: last-error
+    attributes:
+      label: Last error
+      description: From ~/.droidtree/last-error.json.
+      render: json
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The end of the emulator log and the adb server log.
+      render: text
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Filed by an agent
+      options:
+        - "No"
+        - "Yes"

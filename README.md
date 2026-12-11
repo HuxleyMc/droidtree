@@ -1,0 +1,142 @@
+# droidtree
+
+Android emulators per git worktree, for coding agents. macOS on Apple Silicon only.
+
+An Android Virtual Device grows to 15–20 GB, and running one per worktree multiplies that. droidtree builds each emulator configuration once as a sealed **template**, then runs **instances** of it with the emulator's `-read-only` flag. Instances write only to temporary files that are deleted when they stop. Every `up` starts clean, and several worktrees can run the same template at once.
+
+## Install
+
+```sh
+brew install huxleymc/tap/droidtree
+droidtree skill install     # teach Claude Code (and other agents) how to use it
+droidtree doctor            # check the Android SDK and tools
+```
+
+droidtree finds the Android SDK through `ANDROID_HOME`, or at `~/Library/Android/sdk`. It needs the `emulator`, `platform-tools` and `cmdline-tools;latest` packages.
+
+## Quick start
+
+Write a template to `~/.droidtree/templates/<name>.toml`:
+
+```toml
+# ~/.droidtree/templates/pixel-sydney.toml
+system_image = "system-images;android-37.0;google_apis;arm64-v8a"
+device = "pixel_9"
+ram_mb = 2048         # raised to the image's minimum if lower
+data_partition = "4G"
+sdcard = false
+gpu = "host"          # or "software" if WebViews crash (Android 17+ on a Mac)
+reverse = [8081]      # adb reverse on every up; a worktree's .droidtree.toml can override
+
+[location]            # applied after every boot
+lat = -33.8688
+lon = 151.2093
+network = false       # also mock network/fused location, for apps that don't use GPS
+
+[settings]            # baked into the template at build time
+animations = false
+locale = "en-AU"
+show_taps = true
+
+[[grants]]            # applied by `droidtree install`
+package = "com.example.app"
+permissions = ["ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS"]
+
+[provision]           # runs once while building the template
+apks = ["~/apks/test-helper.apk"]
+shell = ["settings put secure immersive_mode_confirmations confirmed"]
+root_shell = []       # run after `adb root`; not possible on Play Store images
+```
+
+Then build it and run it from a worktree:
+
+```sh
+droidtree template build pixel-sydney     # add --snapshot for ~5 s boots
+cd ~/code/my-app-feature-x
+droidtree up
+droidtree install app/build/outputs/apk/debug/app-debug.apk
+droidtree adb logcat
+droidtree down
+```
+
+A template can start from another one with `from = "<template>"`: droidtree clones its AVD (an APFS clone, so it is nearly free) and applies the new template's settings and provisioning on top.
+
+## Commands
+
+| Command | |
+|---|---|
+| `template build <name> [--snapshot]` | Create the AVD, cold boot, provision, optionally save a boot snapshot, and seal it. |
+| `template edit <name>` | Boot a template with a window for changes by hand; press Enter to seal it again. |
+| `template ls [--json]` / `template rm <name>` | List templates; delete a template's AVD (its TOML file is kept). |
+| `up [--template T] [--snapshot] [--window] [--json]` | Start this worktree's emulator, or print it if it is running. |
+| `down` | Stop this worktree's emulator. |
+| `install <apk>...` | Install an APK (several are installed as splits), then apply the grants. |
+| `adb <args>` | adb with this worktree's serial. |
+| `exec -- <cmd>` | Run a command with `ANDROID_SERIAL` set. |
+| `env` | Print `export ANDROID_SERIAL=...`, for direnv. |
+| `ls [--json]` | List running emulators. |
+| `doctor [--json] [--adb-log]` | Check the SDK, tools, templates, limits and the installed skill. |
+| `skill install [--project \| --dir <path>]` / `skill show` | Install or print the agent skill. |
+| `report --title <t> --summary <text \| -> [--expected <text>] [--print]` | Open a prefilled GitHub issue; nothing is sent until you submit it. |
+
+All commands act on the worktree holding the current folder; `--worktree <path>` picks another. Results go to stdout, and progress and errors to stderr. `--json` output is stable.
+
+### Per-worktree settings
+
+`.droidtree.toml` at the worktree root:
+
+```toml
+template = "pixel-sydney"
+reverse = [8082]       # replaces the template's list, e.g. when this worktree's Metro runs on 8082
+[[grants]]             # added to the template's grants
+package = "com.example.app.debug"
+permissions = ["CAMERA"]
+```
+
+### Host settings
+
+`~/.droidtree/config.toml`:
+
+```toml
+max_running = 3              # default: worked out from host RAM (3 on a 16 GB Mac)
+default_template = "pixel-sydney"
+boot_timeout_secs = 240
+```
+
+At the limit, `up` fails with exit code 6 and lists what is running. It never stops another worktree's emulator.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Failure |
+| 2 | Wrong usage |
+| 3 | Not in a git worktree |
+| 4 | Android SDK or a tool is missing |
+| 5 | No template, or it is not built |
+| 6 | `max_running` reached |
+| 7 | No emulator running for this worktree |
+| 8 | Boot timeout |
+| 9 | Emulator exited while booting |
+| 10 | Template busy (in use by instances, or being built or edited) |
+| 11 | Root needed on a Play Store image |
+| 12 | Not enough disk space |
+| 13 | Invalid template or config file |
+
+`adb` and `exec` exit with the code of the command they ran.
+
+## Where things live
+
+Everything is under `~/.droidtree` (or `DROIDTREE_HOME`): `templates/`, the AVDs in `avd/` (droidtree's own `ANDROID_AVD_HOME`, so Android Studio neither lists nor changes them), emulator logs in `logs/`, `state.json`, `config.toml` and `last-error.json`.
+
+## Development
+
+```sh
+scripts/check.sh                                  # what CI runs: fmt, clippy (warnings fail), tests
+ln -s ../../scripts/pre-commit .git/hooks/pre-commit
+```
+
+The toolchain is pinned in `rust-toolchain.toml`. Lints are set in `Cargo.toml` (clippy pedantic, no unsafe code).
+
+Releases come from git tags: pushing `v1.2.3` builds the macOS arm64 binary, attaches it to a GitHub release and updates the Homebrew formula in `HuxleyMc/homebrew-tap`. The tag must match the version in `Cargo.toml`, and `droidtree --version` reports it. Untagged builds report `git describe` against the latest tag.

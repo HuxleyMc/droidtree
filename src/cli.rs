@@ -68,8 +68,65 @@ pub enum Command {
         command: Vec<String>,
     },
 
+    /// Check the SDK, templates, limits and the installed skill.
+    Doctor {
+        /// Print JSON (stable format).
+        #[arg(long)]
+        json: bool,
+        /// Also print the last 60 lines of the adb server's log.
+        #[arg(long)]
+        adb_log: bool,
+    },
+
+    /// Install or print the agent skill (SKILL.md) built into this binary.
+    #[command(subcommand)]
+    Skill(SkillCommand),
+
+    /// Open a prefilled GitHub issue about a droidtree bug. Nothing is sent: you review and submit it.
+    Report(ReportArgs),
+
     #[command(subcommand, hide = true)]
     Internal(InternalCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillCommand {
+    /// Write the skill to ~/.claude/skills/droidtree/SKILL.md.
+    Install {
+        /// Write it to this worktree's .claude/skills/droidtree/ instead.
+        #[arg(long, conflicts_with = "dir")]
+        project: bool,
+        /// Write it to <DIR>/droidtree/SKILL.md instead, for other agents' skill folders.
+        #[arg(long, value_name = "DIR")]
+        dir: Option<PathBuf>,
+    },
+    /// Print the skill.
+    Show,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum FiledBy {
+    Agent,
+    Human,
+}
+
+#[derive(Debug, Args)]
+pub struct ReportArgs {
+    /// Issue title.
+    #[arg(long)]
+    pub title: String,
+    /// What was run and what happened, in plain words; "-" reads it from stdin.
+    #[arg(long)]
+    pub summary: String,
+    /// What should have happened.
+    #[arg(long)]
+    pub expected: Option<String>,
+    /// Print the URL and report instead of opening the browser.
+    #[arg(long)]
+    pub print: bool,
+    /// Who is filing; by default an agent when stdout is not a terminal.
+    #[arg(long, value_enum)]
+    pub filed_by: Option<FiledBy>,
 }
 
 /// Used by droidtree itself.
