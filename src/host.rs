@@ -44,6 +44,15 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
+/// A size for people: "312 MB", "3.5 GB".
+pub fn human_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", gib(bytes))
+    } else {
+        format!("{} MB", bytes.div_ceil(1024 * 1024))
+    }
+}
+
 pub fn gib(bytes: u64) -> f64 {
     #[allow(clippy::cast_precision_loss)]
     let value = bytes as f64;

@@ -68,6 +68,13 @@ pub enum Command {
         command: Vec<String>,
     },
 
+    /// Stop emulators whose worktree is gone, forget stopped ones, and delete temp files crashed emulators left.
+    Gc {
+        /// Only print what would be done.
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Check the SDK, templates, limits and the installed skill.
     Doctor {
         /// Print JSON (stable format).

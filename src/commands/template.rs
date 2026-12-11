@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Serialize;
 
 use super::{
@@ -137,9 +137,41 @@ fn seal(run: &Run) -> Result<()> {
     result
 }
 
+/// The first time any emulator opens an image holding a snapshot, it rewrites part of the
+/// image's metadata, even with `-read-only`. Doing that here, before any instance shares the
+/// template, means instances never write to it.
+fn settle_snapshot_image(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, base: &Launch<'_>) -> Result<()> {
+    let launch = Launch {
+        read_only: true,
+        boot: Boot::Cold,
+        ..base.clone()
+    };
+    let emulator = emulator::spawn(sdk, ctx.home, &launch, &entry.log)?;
+    set_pid(ctx, entry.port, emulator.pid)?;
+    let device = Device::new(sdk, entry.serial())?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    // The console answers once qemu has opened its disks.
+    while device.emu(&["avd", "name"]).is_err() {
+        if emulator.exit_status().is_some() || std::time::Instant::now() >= deadline {
+            emulator::stop(&device, Some(emulator.pid));
+            fail!(
+                EmulatorExited,
+                "The emulator did not start read-only from the new snapshot. Its log: {}",
+                entry.log.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    emulator::stop(&device, Some(emulator.pid));
+    Ok(())
+}
+
 /// Boots the sealed AVD once more and saves the boot snapshot instances load.
 fn save_snapshot(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, base: &Launch<'_>) -> Result<()> {
     progress!("booting again to save a snapshot");
+    let avd = Avd::new(ctx.home, &entry.template);
+    avd.remove_snapshot()?;
     let launch_args = Launch {
         locale: None,
         ..base.clone()
@@ -152,9 +184,22 @@ fn save_snapshot(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, base: &Launch<'_>) -> 
         &["avd", "snapshot", "save", "default_boot"],
         Duration::from_secs(600),
     );
-    emulator::stop(&run.device, Some(run.pid));
-    saved.context("saving the boot snapshot")?;
-    Ok(())
+    if let Err(error) = saved {
+        emulator::stop(&run.device, Some(run.pid));
+        return Err(error.context("saving the boot snapshot"));
+    }
+    // Power off rather than `emu kill`, so the disk is closed cleanly: cold boots use the state
+    // after this point.
+    seal(&run)?;
+    settle_snapshot_image(ctx, sdk, entry, &launch_args)?;
+    if !avd.snapshot_exists() {
+        fail!(
+            Failure,
+            "the emulator reported saving the boot snapshot, but {} has none",
+            avd.dir.display()
+        );
+    }
+    avd.freeze_snapshot()
 }
 
 pub fn build(ctx: &Ctx<'_>, name: &str, snapshot: bool) -> Result<()> {

@@ -153,34 +153,8 @@ fn skill_check(name: &str, path: PathBuf, install_hint: &str) -> Check {
     }
 }
 
-pub fn checks(ctx: &Ctx<'_>) -> Result<Vec<Check>> {
-    let mut checks = vec![check(
-        "droidtree",
-        Status::Ok,
-        crate::VERSION,
-        Some(ctx.home.root().to_path_buf()),
-    )];
-
-    let arch = std::env::consts::ARCH;
-    let ram = host::ram_bytes().map_or_else(
-        || "unknown RAM".into(),
-        |b| format!("{:.0} GB RAM", host::gib(b)),
-    );
-    let macos = host::macos_version().unwrap_or_else(|| "unknown".into());
-    let host_status = if cfg!(target_os = "macos") && arch == "aarch64" {
-        Status::Ok
-    } else {
-        Status::Warn
-    };
-    checks.push(check(
-        "host",
-        host_status,
-        format!("macOS {macos}, {arch}, {ram}"),
-        None,
-    ));
-
-    sdk_checks(&mut checks);
-
+/// The limit, running instances, disk space and leftover temp files.
+fn runtime_checks(ctx: &Ctx<'_>, checks: &mut Vec<Check>) -> Result<()> {
     let state = state::read(ctx.home)?;
     let max = ctx.config.max_running();
     let source = if ctx.config.max_running.is_some() {
@@ -222,6 +196,53 @@ pub fn checks(ctx: &Ctx<'_>) -> Result<Vec<Check>> {
         ));
     }
 
+    let leftovers = crate::commands::gc::orphaned_overlays();
+    if !leftovers.is_empty() {
+        let bytes: u64 = leftovers.iter().map(|l| l.bytes).sum();
+        checks.push(check(
+            "temp files",
+            Status::Warn,
+            format!(
+                "{} file(s), {}, left behind by crashed emulators; run droidtree gc",
+                leftovers.len(),
+                host::human_size(bytes)
+            ),
+            Some(crate::commands::gc::overlay_dir()),
+        ));
+    }
+
+    Ok(())
+}
+
+pub fn checks(ctx: &Ctx<'_>) -> Result<Vec<Check>> {
+    let mut checks = vec![check(
+        "droidtree",
+        Status::Ok,
+        crate::VERSION,
+        Some(ctx.home.root().to_path_buf()),
+    )];
+
+    let arch = std::env::consts::ARCH;
+    let ram = host::ram_bytes().map_or_else(
+        || "unknown RAM".into(),
+        |b| format!("{:.0} GB RAM", host::gib(b)),
+    );
+    let macos = host::macos_version().unwrap_or_else(|| "unknown".into());
+    let host_status = if cfg!(target_os = "macos") && arch == "aarch64" {
+        Status::Ok
+    } else {
+        Status::Warn
+    };
+    checks.push(check(
+        "host",
+        host_status,
+        format!("macOS {macos}, {arch}, {ram}"),
+        None,
+    ));
+
+    sdk_checks(&mut checks);
+
+    runtime_checks(ctx, &mut checks)?;
     template_checks(ctx, &mut checks)?;
 
     checks.push(skill_check(

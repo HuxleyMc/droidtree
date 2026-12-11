@@ -75,6 +75,7 @@ A template can start from another one with `from = "<template>"`: droidtree clon
 | `exec -- <cmd>` | Run a command with `ANDROID_SERIAL` set. |
 | `env` | Print `export ANDROID_SERIAL=...`, for direnv. |
 | `ls [--json]` | List running emulators. |
+| `gc [--dry-run]` | Stop emulators whose worktree is gone, forget stopped ones, and delete temp files crashed emulators left behind. |
 | `doctor [--json] [--adb-log]` | Check the SDK, tools, templates, limits and the installed skill. |
 | `skill install [--project \| --dir <path>]` / `skill show` | Install or print the agent skill. |
 | `report --title <t> --summary <text \| -> [--expected <text>] [--print]` | Open a prefilled GitHub issue; nothing is sent until you submit it. |

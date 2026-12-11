@@ -2,6 +2,7 @@
 
 mod device;
 mod doctor;
+pub mod gc;
 mod instance;
 mod report;
 mod skill;
@@ -79,6 +80,7 @@ pub fn run(home: &Home, cli: Cli) -> Result<ExitCode> {
         Command::Install { apks } => device::install(&ctx, &apks)?,
         Command::Adb { args } => return device::adb(&ctx, &args),
         Command::Exec { command } => return device::exec(&ctx, &command),
+        Command::Gc { dry_run } => gc::run(&ctx, dry_run)?,
         Command::Doctor { json, adb_log } => doctor::run(&ctx, json, adb_log)?,
         Command::Skill(SkillCommand::Install { project, dir }) => {
             skill::install(&ctx, project, dir)?;

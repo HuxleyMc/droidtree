@@ -283,8 +283,34 @@ impl Avd {
         Ok(())
     }
 
+    fn snapshot_dir(&self) -> PathBuf {
+        self.dir.join("snapshots/default_boot")
+    }
+
     pub fn snapshot_exists(&self) -> bool {
-        self.dir.join("snapshots/default_boot/snapshot.pb").exists()
+        self.snapshot_dir().join("snapshot.pb").exists()
+    }
+
+    pub fn remove_snapshot(&self) -> Result<()> {
+        let dir = self.snapshot_dir();
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))?;
+        }
+        Ok(())
+    }
+
+    /// Makes the snapshot's files read-only. Loading a snapshot rewrites its metadata
+    /// (`snapshot.pb`) even with `-read-only`; this keeps a sealed template unchanged. The
+    /// emulator loads it all the same.
+    pub fn freeze_snapshot(&self) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in std::fs::read_dir(self.snapshot_dir())? {
+            let path = entry?.path();
+            if path.is_file() {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444))?;
+            }
+        }
+        Ok(())
     }
 }
 

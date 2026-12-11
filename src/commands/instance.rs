@@ -388,7 +388,8 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
             row.serial, row.status, row.template
         );
     }
-    eprintln!("{} of {max_running} running.", rows.len());
+    let running = rows.iter().filter(|row| row.status != "stopped").count();
+    eprintln!("{running} of {max_running} running.");
     for row in rows.iter().filter(|row| row.webview_gpu_crash) {
         crate::gpu::report_crash(ctx.home, &row.serial);
     }
