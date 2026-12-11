@@ -39,6 +39,49 @@ pub enum Command {
 
     /// Print `export ANDROID_SERIAL=...` for this worktree's emulator, for direnv.
     Env,
+
+    /// Install APKs (several are installed together as splits), then apply the template's grants.
+    Install {
+        #[arg(required = true, value_name = "APK")]
+        apks: Vec<PathBuf>,
+    },
+
+    /// Run adb against this worktree's emulator. Exits with adb's exit code.
+    #[command(disable_help_flag = true)]
+    Adb {
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "ARGS"
+        )]
+        args: Vec<String>,
+    },
+
+    /// Run a command with ANDROID_SERIAL set to this worktree's emulator. Exits with its exit code.
+    Exec {
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            required = true,
+            value_name = "CMD"
+        )]
+        command: Vec<String>,
+    },
+
+    #[command(subcommand, hide = true)]
+    Internal(InternalCommand),
+}
+
+/// Used by droidtree itself.
+#[derive(Debug, Subcommand)]
+pub enum InternalCommand {
+    /// Follow an instance's log for the WebView graphics crash.
+    WatchGpu {
+        #[arg(long)]
+        serial: String,
+        #[arg(long)]
+        template: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -50,6 +93,8 @@ pub enum TemplateCommand {
         #[arg(long)]
         snapshot: bool,
     },
+    /// Boot a template with a window for changes by hand, then seal it again.
+    Edit { name: String },
     /// List templates.
     Ls(JsonArg),
     /// Delete a template's AVD. Its TOML file is kept.

@@ -51,6 +51,19 @@ pub struct Grant {
     pub permissions: Vec<String>,
 }
 
+impl Grant {
+    /// Permissions as Android names them: `CAMERA` becomes `android.permission.CAMERA`.
+    pub fn qualified_permissions(&self) -> impl Iterator<Item = String> + '_ {
+        self.permissions.iter().map(|permission| {
+            if permission.contains('.') {
+                permission.clone()
+            } else {
+                format!("android.permission.{permission}")
+            }
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provision {
@@ -360,6 +373,14 @@ shell = ["settings put secure immersive_mode_confirmations confirmed"]
         assert_eq!(template.reverse, vec![8081]);
         assert!(template.location.as_ref().unwrap().network);
         assert_eq!(template.settings.locale.as_deref(), Some("en-AU"));
+        let permissions: Vec<String> = template.grants[0].qualified_permissions().collect();
+        assert_eq!(
+            permissions,
+            [
+                "android.permission.ACCESS_FINE_LOCATION",
+                "com.example.CUSTOM"
+            ]
+        );
         assert_eq!(template.image().unwrap().tag, "google_apis");
     }
 

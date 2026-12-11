@@ -61,7 +61,15 @@ pub fn settings_commands(template: &Template) -> Vec<String> {
 pub fn run(device: &Device, template: &Template) -> Result<()> {
     for (what, command) in DEFAULT_SHELL {
         step!("{what}");
-        if let Err(error) = device.shell(command) {
+        let mut result = device.shell(command);
+        for _ in 0..3 {
+            if result.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            result = device.shell(command);
+        }
+        if let Err(error) = result {
             // Older images lack these commands; neither is essential.
             step!("skipped: {error:#}");
         }

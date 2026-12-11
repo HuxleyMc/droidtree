@@ -136,6 +136,15 @@ impl Device {
         self.getprop("sys.boot_completed").as_deref() == Some("1")
     }
 
+    pub fn api_level(&self) -> Option<u32> {
+        self.getprop("ro.build.version.sdk")?.parse().ok()
+    }
+
+    pub fn package_installed(&self, package: &str) -> bool {
+        self.shell(&format!("pm path {}", shell_quote(package)))
+            .is_ok_and(|out| out.contains("package:"))
+    }
+
     /// Identifies this run of the emulator: the path changes every time one starts.
     pub fn discovery_path(&self) -> Option<String> {
         let text = self.emu(&["avd", "discoverypath"]).ok()?;
@@ -143,5 +152,21 @@ impl Device {
             .map(str::trim)
             .find(|line| !line.is_empty() && *line != "OK")
             .map(String::from)
+    }
+}
+
+/// Quotes a value for the device's `sh`.
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn quotes_for_sh() {
+        assert_eq!(shell_quote("com.example"), "'com.example'");
+        assert_eq!(shell_quote("it's"), "'it'\\''s'");
     }
 }

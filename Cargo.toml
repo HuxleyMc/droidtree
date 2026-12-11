@@ -32,6 +32,8 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
+# clap turns doc comments into --help text, where backticks would show literally.
+doc_markdown = "allow"
 # Cheap defensive lints.
 dbg_macro = "warn"
 todo = "warn"

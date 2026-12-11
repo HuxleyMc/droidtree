@@ -144,8 +144,16 @@ fn current_run_log(log: &Path) -> String {
 }
 
 /// `-change-locale` takes effect after boot: the emulator sets the locale and restarts Android's
-/// framework, while `sys.boot_completed` stays 1. Waits for that restart to finish.
+/// framework, while `sys.boot_completed` stays 1. Waits for that restart to finish. Call it right
+/// after boot: the restart comes a few seconds later.
 pub fn wait_for_locale_change(device: &Device, log: &Path) -> Result<()> {
+    let system_server = |device: &Device| {
+        device
+            .shell("pidof system_server")
+            .ok()
+            .map(|pid| pid.trim().to_string())
+    };
+    let before = system_server(device);
     let deadline = Instant::now() + Duration::from_secs(90);
     while !current_run_log(log).contains("Restarting framework.") {
         if Instant::now() >= deadline {
@@ -154,14 +162,12 @@ pub fn wait_for_locale_change(device: &Device, log: &Path) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    loop {
-        let ready = device
-            .shell_within("pm path android", Duration::from_secs(10))
-            .is_ok_and(|out| out.contains("package:"))
-            && device.boot_completed();
-        if ready {
-            break;
-        }
+    // The log line comes before the old framework stops, so wait for a new system_server.
+    let restart_deadline = Instant::now() + Duration::from_secs(30);
+    while before.is_some() && system_server(device) == before && Instant::now() < restart_deadline {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    while !framework_ready(device) {
         if Instant::now() >= deadline {
             fail!(
                 BootTimeout,
@@ -171,9 +177,22 @@ pub fn wait_for_locale_change(device: &Device, log: &Path) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    // The restarted framework still starts services for a few seconds.
-    std::thread::sleep(Duration::from_secs(5));
+    settle(device);
     Ok(())
+}
+
+/// Waits for the broadcasts a (re)started framework sends, such as BOOT_COMPLETED, to finish.
+pub fn settle(device: &Device) {
+    let _ = device.shell_within("am wait-for-broadcast-idle", Duration::from_secs(60));
+    std::thread::sleep(Duration::from_secs(2));
+}
+
+/// Whether the services provisioning uses answer.
+fn framework_ready(device: &Device) -> bool {
+    let script = "pm path android && service check settings && service check lock_settings && service check wifi";
+    device
+        .shell_within(script, Duration::from_secs(10))
+        .is_ok_and(|out| out.contains("package:") && !out.contains("not found"))
 }
 
 /// The last `lines` lines of a log file.

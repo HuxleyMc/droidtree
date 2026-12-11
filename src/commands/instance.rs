@@ -14,11 +14,12 @@ use crate::emulator::{self, Boot, Launch};
 use crate::error::{Code, fail, failure};
 use crate::sdk::Sdk;
 use crate::state::{self, Entry, Kind};
-use crate::template::{self, Template};
+use crate::template::{self, Gpu, Template};
 use crate::worktree::WorktreeConfig;
 
 /// An instance as `ls --json` and `up --json` print it. Field names are a stable interface.
 #[derive(Debug, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InstanceRow {
     pub kind: Kind,
     pub serial: String,
@@ -34,6 +35,8 @@ pub struct InstanceRow {
     pub started_at: String,
     pub log: PathBuf,
     pub current: bool,
+    /// A WebView crashed for lack of OpenGL ES 3.1: switch the template to gpu = "software".
+    pub webview_gpu_crash: bool,
 }
 
 fn status(entry: &Entry) -> &'static str {
@@ -64,6 +67,7 @@ pub fn row(ctx: &Ctx<'_>, entry: &Entry, current: Option<&Path>) -> InstanceRow 
         started_at: entry.started_at.clone(),
         log: entry.log.clone(),
         current: current.is_some() && entry.worktree.as_deref() == current,
+        webview_gpu_crash: crate::gpu::marker(ctx.home, &entry.serial()).exists(),
     }
 }
 
@@ -222,7 +226,7 @@ pub fn up(ctx: &Ctx<'_>, args: &UpArgs) -> Result<()> {
             return print_instance(ctx, &entry, args.json);
         }
     };
-    match start(ctx, &sdk, &template, &entry, args) {
+    match start(ctx, &sdk, &template, &worktree_config, &entry, args) {
         Ok(entry) => print_instance(ctx, &entry, args.json),
         Err(error) => {
             release(ctx, entry.port)?;
@@ -235,6 +239,7 @@ fn start(
     ctx: &Ctx<'_>,
     sdk: &Sdk,
     template: &Template,
+    worktree_config: &WorktreeConfig,
     entry: &Entry,
     args: &UpArgs,
 ) -> Result<Entry> {
@@ -275,6 +280,10 @@ fn start(
                     format!("{} booted but its console does not answer", entry.serial()),
                 )
             })
+        })
+        .and_then(|path| {
+            crate::onboot::run(&device, template, worktree_config)?;
+            Ok(path)
         });
     let discovery_path = match booted {
         Ok(path) => path,
@@ -283,6 +292,12 @@ fn start(
             return Err(error);
         }
     };
+    if template.gpu == Gpu::Host
+        && device.api_level().unwrap_or(0) >= crate::gpu::FIRST_AFFECTED_API
+        && let Err(error) = crate::gpu::start_watcher(ctx.home, &entry.serial(), &entry.template)
+    {
+        progress!("warning: {error:#}");
+    }
     state::update(ctx.home, |state| {
         let stored = state.entry_mut(entry.port).ok_or_else(|| {
             anyhow::anyhow!(
@@ -324,7 +339,7 @@ pub fn stop_entry(ctx: &Ctx<'_>, entry: &Entry) -> Result<()> {
         }
     }
     release(ctx, entry.port)?;
-    let _ = std::fs::remove_file(ctx.home.run_dir().join(format!("{}.gpu", entry.serial())));
+    crate::gpu::stop_watcher(ctx.home, &entry.serial());
     Ok(())
 }
 
@@ -374,6 +389,9 @@ pub fn ls(ctx: &Ctx<'_>, json: bool) -> Result<()> {
         );
     }
     eprintln!("{} of {max_running} running.", rows.len());
+    for row in rows.iter().filter(|row| row.webview_gpu_crash) {
+        crate::gpu::report_crash(ctx.home, &row.serial);
+    }
     Ok(())
 }
 

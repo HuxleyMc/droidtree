@@ -1,5 +1,6 @@
 //! Command implementations.
 
+mod device;
 mod instance;
 mod template;
 
@@ -8,7 +9,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 
-use crate::cli::{Cli, Command, TemplateCommand};
+use crate::cli::{Cli, Command, InternalCommand, TemplateCommand};
 use crate::config::Config;
 use crate::error::{Code, fail, failure};
 use crate::paths::Home;
@@ -64,6 +65,7 @@ pub fn run(home: &Home, cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Template(command) => match command {
             TemplateCommand::Build { name, snapshot } => template::build(&ctx, &name, snapshot)?,
+            TemplateCommand::Edit { name } => template::edit(&ctx, &name)?,
             TemplateCommand::Ls(args) => template::ls(&ctx, args.json)?,
             TemplateCommand::Rm { name } => template::rm(&ctx, &name)?,
         },
@@ -71,6 +73,12 @@ pub fn run(home: &Home, cli: Cli) -> Result<ExitCode> {
         Command::Down => instance::down(&ctx)?,
         Command::Ls(args) => instance::ls(&ctx, args.json)?,
         Command::Env => instance::env(&ctx)?,
+        Command::Install { apks } => device::install(&ctx, &apks)?,
+        Command::Adb { args } => return device::adb(&ctx, &args),
+        Command::Exec { command } => return device::exec(&ctx, &command),
+        Command::Internal(InternalCommand::WatchGpu { serial, template }) => {
+            crate::gpu::watch(home, &serial, &template)?;
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

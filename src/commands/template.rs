@@ -112,9 +112,13 @@ fn launch(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, launch: &Launch<'_>) -> Resul
     let device = Device::new(sdk, entry.serial())?;
     let mut booted =
         emulator::wait_for_boot(&device, &emulator, ctx.config.boot_timeout(), &entry.log);
-    if booted.is_ok() && launch.locale.is_some() {
-        progress!("waiting for Android to apply the locale");
-        booted = emulator::wait_for_locale_change(&device, &entry.log);
+    if booted.is_ok() {
+        if launch.locale.is_some() {
+            progress!("waiting for Android to apply the locale");
+            booted = emulator::wait_for_locale_change(&device, &entry.log);
+        } else {
+            emulator::settle(&device);
+        }
     }
     if let Err(error) = booted {
         emulator::stop(&device, Some(pid));
@@ -265,6 +269,110 @@ fn build_reserved(
     }
     info.sealed = true;
     avd.write_build_info(&info)
+}
+
+pub fn edit(ctx: &Ctx<'_>, name: &str) -> Result<()> {
+    use std::io::IsTerminal;
+    let template = Template::load(ctx.home, name)?;
+    let avd = Avd::new(ctx.home, name);
+    let Some(mut info) = avd.build_info().filter(|info| info.sealed && avd.exists()) else {
+        fail!(
+            NoTemplate,
+            "Template {name} is not built. Run: droidtree template build {name}"
+        );
+    };
+    if !std::io::stdin().is_terminal() {
+        fail!(
+            Usage,
+            "template edit waits for you to press Enter, so it needs a terminal. Agents should not edit templates."
+        );
+    }
+    let sdk = Sdk::locate()?;
+    ensure_template_idle(ctx, name)?;
+    device::start_server(&sdk)?;
+    let Reserved::New(entry) = reserve(
+        ctx,
+        &Reservation {
+            kind: Kind::Template,
+            worktree: None,
+            template: name,
+            snapshot: false,
+            window: true,
+        },
+    )?
+    else {
+        unreachable!("template edits have no worktree")
+    };
+    info.sealed = false;
+    avd.write_build_info(&info)?;
+    let result = edit_reserved(ctx, &sdk, &template, &entry, &mut info);
+    release(ctx, entry.port)?;
+    result
+}
+
+fn edit_reserved(
+    ctx: &Ctx<'_>,
+    sdk: &Sdk,
+    template: &Template,
+    entry: &Entry,
+    info: &mut BuildInfo,
+) -> Result<()> {
+    let avd = Avd::new(ctx.home, &entry.template);
+    let base = Launch {
+        avd: &entry.template,
+        port: entry.port,
+        read_only: false,
+        window: true,
+        boot: Boot::Cold,
+        gpu: template.gpu,
+        ram_mb: template.ram_mb(),
+        locale: None,
+    };
+    progress!(
+        "booting {} with a window on {}",
+        entry.template,
+        entry.serial()
+    );
+    let run = launch(ctx, sdk, entry, &base)?;
+    progress!(
+        "make your changes in the emulator window, then press Enter here to seal the template"
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        let _ = sender.send(());
+    });
+    loop {
+        if receiver.recv_timeout(Duration::from_millis(500)).is_ok() {
+            break;
+        }
+        if !crate::process::alive(run.pid) {
+            // Closing the window stops the emulator without flushing Android's disk.
+            info.sealed = true;
+            avd.write_build_info(info)?;
+            fail!(
+                Failure,
+                "The emulator window was closed before sealing, so the last changes may be lost. \
+                 Next time press Enter here instead of closing the window. Check the template with \
+                 droidtree template edit {}",
+                entry.template
+            );
+        }
+    }
+    seal(&run)?;
+    if info.snapshot {
+        let headless = Launch {
+            window: false,
+            ..base.clone()
+        };
+        save_snapshot(ctx, sdk, entry, &headless)?;
+    }
+    info.sealed = true;
+    info.built_at = crate::process::now_rfc3339();
+    avd.write_build_info(info)?;
+    progress!("template {} is sealed", entry.template);
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

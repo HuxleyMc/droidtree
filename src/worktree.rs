@@ -6,6 +6,7 @@ use anyhow::Result;
 use serde::Deserialize;
 
 use crate::error::fail;
+use crate::template::Grant;
 
 /// The worktree root: the nearest folder holding `.git`, which is a file in linked worktrees
 /// and a folder in the main checkout.
@@ -26,6 +27,11 @@ pub fn find_root(start: &Path) -> Result<PathBuf> {
 #[serde(deny_unknown_fields)]
 pub struct WorktreeConfig {
     pub template: Option<String>,
+    /// Replaces the template's `reverse` ports, for worktrees running their dev server elsewhere.
+    pub reverse: Option<Vec<u16>>,
+    /// Added to the template's grants.
+    #[serde(default)]
+    pub grants: Vec<Grant>,
 }
 
 pub const FILE_NAME: &str = ".droidtree.toml";

@@ -137,3 +137,11 @@ pub fn output_within(command: &mut Command, timeout: Duration) -> Result<Option<
         stderr: err_reader.join().unwrap_or_default(),
     }))
 }
+
+/// The command name of a running process, from `ps`.
+pub fn command_name(raw: u32) -> Option<String> {
+    let text =
+        output_text(Command::new("ps").args(["-o", "comm=", "-p", &raw.to_string()])).ok()?;
+    let name = text.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
