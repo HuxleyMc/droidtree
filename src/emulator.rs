@@ -198,6 +198,62 @@ pub fn settle(device: &Device) {
     std::thread::sleep(Duration::from_secs(2));
 }
 
+/// Sectors written to the device mounted at `/data`, from `/proc/self/mountinfo` and
+/// `/proc/diskstats`.
+fn data_sectors_written(mountinfo: &str, diskstats: &str) -> Option<u64> {
+    let device = mountinfo.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.get(4) == Some(&"/data")).then(|| fields.get(2).copied())?
+    })?;
+    let (major, minor) = device.split_once(':')?;
+    diskstats.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.first() == Some(&major) && fields.get(1) == Some(&minor) {
+            fields.get(9)?.parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
+/// Waits until the guest writes almost nothing to `/data` for 30 seconds, or `max` passes.
+/// For a minute or two after boot, apps download and unpack data; a snapshot saved before
+/// that ends makes every instance started from it do it all again, into its own temporary
+/// files. Returns whether the disk went quiet.
+pub fn wait_for_quiet_disk(device: &Device, max: Duration) -> bool {
+    const INTERVAL: Duration = Duration::from_secs(10);
+    const QUIET_ROUNDS: u32 = 3;
+    // 2 MB in 512-byte sectors, per interval.
+    const QUIET_SECTORS: u64 = 4096;
+    let deadline = Instant::now() + max;
+    let mut last = None;
+    let mut quiet = 0;
+    loop {
+        let written = device
+            .shell_within(
+                "cat /proc/self/mountinfo; echo ---; cat /proc/diskstats",
+                Duration::from_secs(10),
+            )
+            .ok()
+            .and_then(|text| {
+                let (mountinfo, diskstats) = text.split_once("\n---")?;
+                data_sectors_written(mountinfo, diskstats)
+            });
+        quiet = match (last, written) {
+            (Some(before), Some(now)) if now.saturating_sub(before) <= QUIET_SECTORS => quiet + 1,
+            _ => 0,
+        };
+        if quiet >= QUIET_ROUNDS {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        last = written;
+        std::thread::sleep(INTERVAL);
+    }
+}
+
 /// Whether the services provisioning uses answer.
 fn framework_ready(device: &Device) -> bool {
     let script = "pm path android && service check settings && service check lock_settings && service check wifi";
@@ -315,6 +371,19 @@ mod tests {
         ] {
             assert!(args.contains(flag), "{flag} missing from {args}");
         }
+    }
+
+    #[test]
+    fn reads_data_partition_writes() {
+        let mountinfo = "28 1 254:0 / / ro,relatime shared:1 - ext4 /dev/block/dm-0 ro\n\
+                         254 5 254:5 / /data rw,nosuid shared:40 - ext4 /dev/block/dm-5 rw\n\
+                         70 28 253:49 / /metadata rw shared:9 - ext4 /dev/block/vdd1 rw\n";
+        let diskstats = " 254       0 dm-0 100 0 2000 0 0 0 0 0 0 0 0\n\
+                          253      32 vdc 50 0 900 0 30 0 7777 0 0 0 0\n\
+                          254       5 dm-5 40 0 800 0 25 0 1200448 0 0 0 0\n";
+        assert_eq!(data_sectors_written(mountinfo, diskstats), Some(1_200_448));
+        assert_eq!(data_sectors_written("", diskstats), None);
+        assert_eq!(data_sectors_written(mountinfo, ""), None);
     }
 
     #[test]

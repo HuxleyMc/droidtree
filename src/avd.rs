@@ -273,6 +273,34 @@ impl Avd {
         Ok(())
     }
 
+    /// Deletes the snapshots stored inside the AVD's qcow2 disk images, which a copy inherits from
+    /// a template built with `--snapshot`. While one exists, every cluster the guest rewrites is
+    /// copied instead of overwritten, so the image grows several times faster. Does nothing when
+    /// the SDK has no qemu-img.
+    pub fn drop_disk_snapshots(&self, qemu_img: &Path) -> Result<()> {
+        if !qemu_img.exists() {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|ext| ext != "qcow2") {
+                continue;
+            }
+            let list =
+                process::output_text(Command::new(qemu_img).args(["snapshot", "-l"]).arg(&path))
+                    .with_context(|| format!("listing the snapshots in {}", path.display()))?;
+            for tag in qcow2_snapshot_tags(&list) {
+                process::output_text(
+                    Command::new(qemu_img)
+                        .args(["snapshot", "-d", tag])
+                        .arg(&path),
+                )
+                .with_context(|| format!("deleting snapshot {tag} from {}", path.display()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Applies the template's hardware to `config.ini`.
     pub fn configure(&self, template: &Template) -> Result<()> {
         let image = template.image()?;
@@ -314,6 +342,19 @@ impl Avd {
         }
         Ok(())
     }
+}
+
+/// The tags in `qemu-img snapshot -l` output: the second column of each row that starts with an ID.
+fn qcow2_snapshot_tags(list: &str) -> Vec<&str> {
+    list.lines()
+        .filter_map(|line| {
+            let mut columns = line.split_whitespace();
+            let id = columns.next()?;
+            id.chars()
+                .all(|c| c.is_ascii_digit())
+                .then(|| columns.next())?
+        })
+        .collect()
 }
 
 fn apply_template(config: &mut Ini, name: &str, template: &Template, image: &SystemImage) {
@@ -392,6 +433,16 @@ mod tests {
         assert_eq!(config.get("hw.keyboard"), Some("yes"));
         assert_eq!(config.get("hw.gpu.mode"), Some("swiftshader_indirect"));
         assert_eq!(config.get("PlayStore.enabled"), Some("yes"));
+    }
+
+    #[test]
+    fn reads_qcow2_snapshot_tags() {
+        let list = "Snapshot list:\n\
+                    ID        TAG                 VM SIZE                DATE       VM CLOCK\n\
+                    1         default_boot            67M 2026-12-12 09:06:48   00:00:28.722\n\
+                    2         other                     0 2026-12-12 09:07:00   00:00:01.000\n";
+        assert_eq!(qcow2_snapshot_tags(list), ["default_boot", "other"]);
+        assert_eq!(qcow2_snapshot_tags(""), Vec::<&str>::new());
     }
 
     #[test]

@@ -324,7 +324,7 @@ fn start(
                     "copying template {} for this worktree to keep",
                     entry.template
                 );
-                kept::create(ctx.home, worktree, &entry.template)?
+                kept::create(ctx.home, worktree, &entry.template, &sdk.qemu_img())?
             };
             (
                 kept.avd,

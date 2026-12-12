@@ -189,8 +189,10 @@ fn save_snapshot(ctx: &Ctx<'_>, sdk: &Sdk, entry: &Entry, base: &Launch<'_>) -> 
         ..base.clone()
     };
     let run = launch(ctx, sdk, entry, &launch_args)?;
-    // Let boot-time jobs settle so the snapshot starts quiet.
-    std::thread::sleep(Duration::from_secs(10));
+    progress!("waiting for Android to finish writing after boot (up to 5 minutes)");
+    if !emulator::wait_for_quiet_disk(&run.device, Duration::from_secs(300)) {
+        progress!("Android is still writing to disk; saving the snapshot anyway");
+    }
     progress!("saving snapshot default_boot");
     let saved = run.device.emu_within(
         &["avd", "snapshot", "save", "default_boot"],
@@ -283,6 +285,9 @@ fn build_reserved(
     if let Some(parent) = parent {
         progress!("copying template {}", parent.name);
         avd.clone_from(parent)?;
+        // The parent's boot snapshot is of no use here, and keeping it inside the disk images
+        // makes them grow faster.
+        avd.drop_disk_snapshots(&sdk.qemu_img())?;
     } else {
         progress!("creating AVD {name} from {}", image.package);
         avd.delete()?;
