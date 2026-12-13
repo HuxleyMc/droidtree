@@ -136,6 +136,11 @@ impl Sdk {
         }
     }
 
+    /// The emulator package's qemu-img, which droidtree uses to edit AVD disk images.
+    pub fn qemu_img(&self) -> PathBuf {
+        self.root.join("emulator/qemu-img")
+    }
+
     fn cmdline_tool(&self, name: &str) -> PathBuf {
         let latest = self.root.join("cmdline-tools/latest/bin").join(name);
         if latest.exists() {

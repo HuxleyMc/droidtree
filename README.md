@@ -71,7 +71,7 @@ A template can start from another one with `from = "<template>"`: droidtree clon
 
 | Command | |
 |---|---|
-| `template build <name> [--snapshot]` | Create the AVD, cold boot, provision, optionally save a boot snapshot, and seal it. |
+| `template build <name> [--snapshot]` | Create the AVD, cold boot, provision, optionally save a boot snapshot, and seal it. With `--snapshot` it waits (up to 5 minutes) for Android to finish its post-boot downloads before saving, so instances started from the snapshot do not repeat them into their temporary files. |
 | `template edit <name>` | Boot a template with a window for changes by hand; press Enter to seal it again. |
 | `template ls [--json]` / `template rm <name>` | List templates; delete a template's AVD (its TOML file is kept). |
 | `up [--template T] [--snapshot \| --keep] [--window] [--json]` | Start this worktree's emulator, or print it if it is running. |

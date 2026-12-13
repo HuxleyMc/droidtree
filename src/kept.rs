@@ -74,10 +74,12 @@ pub fn find(home: &Home, worktree: &Path) -> Option<Kept> {
 }
 
 /// Copies a template's AVD for a worktree, replacing any unfinished copy.
-pub fn create(home: &Home, worktree: &Path, template: &str) -> Result<Kept> {
+pub fn create(home: &Home, worktree: &Path, template: &str, qemu_img: &Path) -> Result<Kept> {
     let source = Avd::new(home, template);
     let avd = avd_for(home, worktree);
     avd.clone_from(&source)?;
+    // Kept copies always cold boot, so the template's boot snapshot is of no use to them.
+    avd.drop_disk_snapshots(qemu_img)?;
     let info = KeptInfo {
         worktree: worktree.to_path_buf(),
         template: template.to_string(),
@@ -147,7 +149,7 @@ mod tests {
         std::fs::create_dir_all(&worktree).unwrap();
 
         assert!(find(&home, &worktree).is_none());
-        let kept = create(&home, &worktree, "pixel").unwrap();
+        let kept = create(&home, &worktree, "pixel", Path::new("/no/qemu-img")).unwrap();
         assert!(kept.avd.dir.starts_with(home.kept_dir()));
         assert_eq!(
             std::fs::read(kept.avd.dir.join("userdata-qemu.img.qcow2")).unwrap(),
@@ -171,7 +173,7 @@ mod tests {
         let home = Home::at(dir.path());
         fake_template(&home, "pixel");
         let worktree = dir.path().join("feature");
-        let kept = create(&home, &worktree, "pixel").unwrap();
+        let kept = create(&home, &worktree, "pixel", Path::new("/no/qemu-img")).unwrap();
         std::fs::remove_file(kept.avd.dir.join(INFO_FILE)).unwrap();
         assert!(find(&home, &worktree).is_none());
         assert!(list(&home).is_empty());
