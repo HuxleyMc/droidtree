@@ -2,14 +2,18 @@ name: Emulator
 
 # Builds a template and runs real emulators, which only Linux runners can do: they have KVM, and
 # macOS runners cannot run the emulator at all.
+# It takes about six minutes, so pull requests skip it: it runs once a change reaches main, before
+# a release publishes (release.yml calls it), and on demand for any branch from the Actions tab.
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
+  # scripts/e2e.sh's default image, named here so the cache below holds the image it installs.
+  E2E_IMAGE: system-images;android-35;google_apis
 
 jobs:
   linux:
@@ -30,6 +34,14 @@ jobs:
       # The runner image has the SDK and cmdline-tools; droidtree installs the system image itself.
       - name: Install the emulator and platform tools
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools > /dev/null
+
+      # Downloading the image from Google takes about 40 seconds of every run.
+      - name: Locate the system image
+        run: echo "IMAGE_DIR=$ANDROID_HOME/$(echo "$E2E_IMAGE" | tr ';' /)/x86_64" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.IMAGE_DIR }}
+          key: ${{ env.E2E_IMAGE }};x86_64
 
       - name: Run droidtree against real emulators
         run: scripts/e2e.sh target/debug/droidtree

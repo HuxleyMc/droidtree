@@ -52,13 +52,12 @@ dt up
 [ "$(shell settings get global droidtree_e2e)" = kept ] || fail "the kept instance lost its state across down and up"
 dt down
 dt down --discard
-dt up
+# --keep, so this boot also leaves the kept copy that the gc step needs.
+dt up --keep
 [ "$(shell settings get global droidtree_e2e)" = null ] || fail "down --discard did not start fresh"
 dt down
 
 step "gc deletes the kept copy of a deleted worktree"
-dt up --keep
-dt down
 cd "$work"
 rm -rf "$work/kept"
 dt gc
