@@ -157,7 +157,7 @@ ln -s ../../scripts/pre-commit .git/hooks/pre-commit
 
 The toolchain is pinned in `rust-toolchain.toml`. Lints are set in `Cargo.toml` (clippy pedantic, no unsafe code). CI runs the checks on Ubuntu and macOS.
 
-`scripts/e2e.sh target/debug/droidtree` builds a template and runs clean and kept instances on real emulators. `.github/workflows/emulator.yml` runs it on a Linux runner with KVM, since macOS runners cannot run the emulator. Locally, `E2E_IMAGE` and `E2E_GPU` pick an image already installed, such as `E2E_IMAGE="system-images;android-37.0;google_apis" E2E_GPU=host`.
+`scripts/e2e.sh target/debug/droidtree` builds a template and runs clean and kept instances on real emulators. `.github/workflows/emulator.yml` runs it on a Linux runner with KVM, since macOS runners cannot run the emulator. It runs on pushes to `main`, before a release publishes, and by hand from the Actions tab (pull requests skip it, as it takes about six minutes). Locally, `E2E_IMAGE` and `E2E_GPU` pick an image already installed, such as `E2E_IMAGE="system-images;android-37.0;google_apis" E2E_GPU=host`.
 
 ### Releasing
 
@@ -168,7 +168,7 @@ scripts/release.sh 0.2.0            # sets Cargo.toml's version, runs the checks
 git push origin main v0.2.0
 ```
 
-Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then runs the checks and builds the binaries for Apple Silicon macOS and x86_64 Linux (a static musl build) with that version, attaches them to a GitHub release, and commits their URLs and SHA-256s to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
+Pushing the tag runs `.github/workflows/release.yml`. It fails unless the tag matches `Cargo.toml`, then runs the checks and the emulator tests and builds the binaries for Apple Silicon macOS and x86_64 Linux (a static musl build) with that version, attaches them to a GitHub release, and commits their URLs and SHA-256s to `Formula/droidtree.rb` in `HuxleyMc/homebrew-tap` (rendered from `packaging/droidtree.rb.in`). That push needs a repository secret, `HOMEBREW_TAP_TOKEN`: a fine-grained token with contents write access to `homebrew-tap` only.
 
 Untagged builds report `git describe` against the latest tag (such as `0.2.0-3-gabc1234`), or the `Cargo.toml` version and commit before the first tag.
 

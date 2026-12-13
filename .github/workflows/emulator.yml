@@ -2,16 +2,13 @@ name: Emulator
 
 # Builds a template and runs real emulators, which only Linux runners can do: they have KVM, and
 # macOS runners cannot run the emulator at all.
+# It takes about six minutes, so pull requests skip it: it runs once a change reaches main, before
+# a release publishes (release.yml calls it), and on demand for any branch from the Actions tab.
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # A new push to a pull request supersedes its running checks; runs on main all finish.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
